@@ -1044,8 +1044,6 @@ function syncActivityTypeFields() {
   const type = $('#activityType').value;
   const isTransport = type === 'transport' || type === 'overnightTransport';
   $('#transportLocationFields').hidden = !isTransport;
-  $('#transportFrom').required = isTransport;
-  $('#transportTo').required = isTransport;
   $('#activityEndTimeLabel').textContent = type === 'overnightTransport' ? '到达时间' : '结束时间';
   $('#overnightTimeHint').hidden = type !== 'overnightTransport';
 }
@@ -1127,7 +1125,6 @@ form.addEventListener('submit', event => {
   }
   const fromLocation = $('#transportFrom').value.trim();
   const toLocation = $('#transportTo').value.trim();
-  if ((type === 'transport' || type === 'overnightTransport') && (!fromLocation || !toLocation)) return showToast('请填写交通行程的出发地点和到达地点');
   const activity = normalizeActivity({
     type, fromLocation, toLocation, title: $('#activityName').value.trim(), detail: $('#activityDetail').value.trim(), hasTime, hasCost,
     ...(hasTime ? { duration, time: startTime, timeLocked: Boolean(startTime), timeFixed: $('#activityTimeFixed').checked } : {}),
