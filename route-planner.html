@@ -45,6 +45,11 @@
   .node.selected circle { stroke:#9b84ce; stroke-width:3; }
   .node.highlight circle { fill:#fff0eb; stroke:var(--coral); stroke-width:3; }
   .node text { fill:var(--ink); pointer-events:none; user-select:none; }
+  .node:focus-visible circle { stroke:var(--coral-dark); stroke-width:3; }
+  .node-menu { position:absolute; z-index:2; display:flex; align-items:center; gap:8px; max-width:220px; padding:7px; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 4px 16px #30251f24; }
+  .node-menu[hidden] { display:none; }
+  .node-menu-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+  .node-menu button { padding:6px 9px; }
   .edge line { stroke:#bdb8b7; stroke-width:2; cursor:pointer; }
   .edge .hit { stroke:transparent; stroke-width:16; }
   .edge.selected line:not(.hit) { stroke:#9b84ce; stroke-width:3; }
@@ -71,17 +76,19 @@
       <input id="nodeName" aria-label="节点名称" placeholder="节点名称，如 上海" maxlength="40" style="flex:1">
       <button id="addNodeBtn">添加</button>
     </div>
-    <div class="list" id="nodeList"></div>
-
     <h2>路段（边）</h2>
     <div class="row">
       <select id="edgeFrom" aria-label="路段起点" style="flex:1"></select>
-      <span>→</span>
+      <button id="swapEdgeEndpoints" class="secondary" type="button" aria-label="交换路段起点和终点" title="交换起点和终点">⇄</button>
       <select id="edgeTo" aria-label="路段终点" style="flex:1"></select>
     </div>
     <div class="row">
       <input id="edgeCost" type="number" min="0" step="any" aria-label="路段费用" placeholder="费用" style="width:90px">
       <input id="edgeLabel" aria-label="交通方式" maxlength="40" placeholder="方式（可选，如 飞机）" style="flex:1">
+    </div>
+    <div class="row">
+      <label for="edgeDate">日期（可选）</label>
+      <input id="edgeDate" type="date" min="0001-01-01" max="9999-12-31" style="flex:1">
     </div>
     <div class="row">
       <select id="edgeDir" aria-label="路段方向" style="flex:1">
@@ -91,6 +98,7 @@
       <button id="addEdgeBtn">添加路段</button>
     </div>
     <div class="list" id="edgeList"></div>
+    <div class="empty">日期仅作记录，不影响路径计算；双向路段共用同一日期。</div>
 
     <h2>路径计算</h2>
     <div class="row">
@@ -122,11 +130,12 @@
         <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
           <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#eceef1" stroke-width="1"/>
         </pattern>
-        <marker id="arrow" viewBox="0 0 10 10" refX="29" refY="5" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#aaa"/></marker>
+        <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#aaa"/></marker>
       </defs>
       <rect width="100%" height="100%" fill="url(#grid)"/>
       <g id="content"></g>
     </svg>
+    <div id="nodeMenu" class="node-menu" hidden><span id="nodeMenuName" class="node-menu-name"></span><button id="deleteNodeBtn" type="button">删除节点</button></div>
     <div class="hint">拖动节点调整位置 · 点击节点或路段后按 Delete 删除 · 画布可滚动</div>
   </main>
 </div>
@@ -136,6 +145,7 @@
     <h2>编辑路段</h2>
     <label>费用<input id="editEdgeCost" type="number" min="0" step="any" required></label>
     <label>交通方式<input id="editEdgeLabel" maxlength="40"></label>
+    <label>日期（可选）<input id="editEdgeDate" type="date" min="0001-01-01" max="9999-12-31"></label>
     <label>方向<select id="editEdgeDir"><option value="bi">双向</option><option value="one">单向（按原起点到终点）</option></select></label>
     <div class="dialog-actions"><button type="button" class="secondary" id="cancelEditEdge">取消</button><button type="submit">保存路段</button></div>
   </form>
@@ -146,13 +156,16 @@ const NS = 'http://www.w3.org/2000/svg';
 
 const svg = document.getElementById('canvas');
 const content = document.getElementById('content');
+const canvasWrap = document.getElementById('canvas-wrap');
+const nodeMenu = document.getElementById('nodeMenu');
+const nodeMenuName = document.getElementById('nodeMenuName');
 const nodeName = document.getElementById('nodeName');
 const addNodeBtn = document.getElementById('addNodeBtn');
-const nodeList = document.getElementById('nodeList');
 const edgeFrom = document.getElementById('edgeFrom');
 const edgeTo = document.getElementById('edgeTo');
 const edgeCost = document.getElementById('edgeCost');
 const edgeLabel = document.getElementById('edgeLabel');
+const edgeDate = document.getElementById('edgeDate');
 const edgeDir = document.getElementById('edgeDir');
 const addEdgeBtn = document.getElementById('addEdgeBtn');
 const edgeList = document.getElementById('edgeList');
@@ -170,6 +183,7 @@ const editEdgeDialog = document.getElementById('editEdgeDialog');
 const editEdgeForm = document.getElementById('editEdgeForm');
 const editEdgeCost = document.getElementById('editEdgeCost');
 const editEdgeLabel = document.getElementById('editEdgeLabel');
+const editEdgeDate = document.getElementById('editEdgeDate');
 const editEdgeDir = document.getElementById('editEdgeDir');
 
 const state = {
@@ -190,6 +204,15 @@ function nodeById(id) { return state.nodes.find(n => n.id === id); }
 function formatCost(cost) {
   if (cost !== 0 && Math.abs(cost) < 1e-20) return String(cost);
   return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 20 }).format(cost);
+}
+function validDate(value) {
+  if (value === '') return true;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1];
 }
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -227,15 +250,18 @@ function addEdge() {
   if (!from || !to) return alert('请选择起点和终点');
   if (from === to) return alert('起点和终点不能相同');
   if (edgeCost.value === '' || !Number.isFinite(cost) || cost < 0) return alert('请输入不小于 0 的有效费用');
+  if (!edgeDate.validity.valid || !validDate(edgeDate.value)) return alert('请输入有效的路段日期');
   state.edges.push({
     id: uid('e'),
     from, to,
     cost,
     label: edgeLabel.value.trim(),
+    date: edgeDate.value,
     directed: edgeDir.value === 'one'
   });
   edgeCost.value = '';
   edgeLabel.value = '';
+  edgeDate.value = '';
   invalidatePaths();
   renderAll();
 }
@@ -246,6 +272,7 @@ function openEdgeEditor(id) {
   editingEdgeId = id;
   editEdgeCost.value = edge.cost;
   editEdgeLabel.value = edge.label;
+  editEdgeDate.value = edge.date || '';
   editEdgeDir.value = edge.directed ? 'one' : 'bi';
   editEdgeDialog.showModal();
 }
@@ -256,8 +283,10 @@ editEdgeForm.addEventListener('submit', event => {
   const cost = Number(editEdgeCost.value);
   if (!edge) { alert('路段不存在，请重新选择'); editEdgeDialog.close(); return; }
   if (editEdgeCost.value === '' || !Number.isFinite(cost) || cost < 0) { alert('请输入不小于 0 的有效费用'); return; }
+  if (!editEdgeDate.validity.valid || !validDate(editEdgeDate.value)) { alert('请输入有效的路段日期'); return; }
   edge.cost = cost;
   edge.label = editEdgeLabel.value.trim();
+  edge.date = editEdgeDate.value;
   edge.directed = editEdgeDir.value === 'one';
   invalidatePaths();
   editEdgeDialog.close();
@@ -275,8 +304,27 @@ function deleteSelected() {
     state.edges = state.edges.filter(e => e.id !== s.id);
   }
   state.selected = null;
+  nodeMenu.hidden = true;
   invalidatePaths();
   renderAll();
+}
+
+function showNodeMenu(id) {
+  const node = nodeById(id);
+  if (!node) return;
+  state.selected = { type: 'node', id };
+  renderGraph();
+  nodeMenuName.textContent = node.name;
+  nodeMenu.hidden = false;
+  const point = svg.createSVGPoint();
+  point.x = node.x;
+  point.y = node.y;
+  const screen = point.matrixTransform(svg.getScreenCTM());
+  const rect = canvasWrap.getBoundingClientRect();
+  const left = screen.x - rect.left + canvasWrap.scrollLeft + 30;
+  const top = screen.y - rect.top + canvasWrap.scrollTop - nodeMenu.offsetHeight / 2;
+  nodeMenu.style.left = `${Math.max(canvasWrap.scrollLeft, Math.min(left, canvasWrap.scrollLeft + canvasWrap.clientWidth - nodeMenu.offsetWidth))}px`;
+  nodeMenu.style.top = `${Math.max(canvasWrap.scrollTop, Math.min(top, canvasWrap.scrollTop + canvasWrap.clientHeight - nodeMenu.offsetHeight))}px`;
 }
 
 /* ---------- 渲染 ---------- */
@@ -303,18 +351,6 @@ function renderSelects() {
   fillSelect(endSel, true, '终点');
 }
 
-function renderNodeList() {
-  nodeList.innerHTML = '';
-  if (!state.nodes.length) { nodeList.innerHTML = '<div class="empty">暂无节点</div>'; return; }
-  state.nodes.forEach(n => {
-    const div = document.createElement('div');
-    div.className = 'list-item';
-    div.innerHTML = `<span class="name">${esc(n.name)}</span>
-      <button class="del" data-del-node="${esc(n.id)}" aria-label="删除 ${esc(n.name)}">删除</button>`;
-    nodeList.appendChild(div);
-  });
-}
-
 function renderEdgeList() {
   edgeList.innerHTML = '';
   if (!state.edges.length) { edgeList.innerHTML = '<div class="empty">暂无路段</div>'; return; }
@@ -323,9 +359,10 @@ function renderEdgeList() {
     if (!a || !b) return;
     const arrow = e.directed ? '→' : '↔';
     const label = e.label ? ` · ${esc(e.label)}` : '';
+    const date = e.date ? ` · ${esc(e.date)}` : '';
     const div = document.createElement('div');
     div.className = 'list-item';
-    div.innerHTML = `<span class="name">${esc(a.name)} ${arrow} ${esc(b.name)} · ¥${formatCost(e.cost)}${label}</span>
+    div.innerHTML = `<span class="name">${esc(a.name)} ${arrow} ${esc(b.name)} · ¥${formatCost(e.cost)}${label}${date}</span>
       <button class="edit" data-edit-edge="${esc(e.id)}" aria-label="编辑 ${esc(a.name)} 到 ${esc(b.name)} 的路段">编辑</button>
       <button class="del" data-del-edge="${esc(e.id)}" aria-label="删除 ${esc(a.name)} 到 ${esc(b.name)} 的路段">删除</button>`;
     edgeList.appendChild(div);
@@ -351,7 +388,7 @@ function renderPathList() {
       if (!e) return '';
       const a = nodeById(p.nodes[segmentIndex])?.name || '?';
       const b = nodeById(p.nodes[segmentIndex + 1])?.name || '?';
-      return `${a}→${b} ${e.label ? e.label + ' ' : ''}¥${formatCost(e.cost)}`;
+      return `${a}→${b} ${e.label ? e.label + ' ' : ''}¥${formatCost(e.cost)}${e.date ? ' ' + e.date : ''}`;
     }).filter(Boolean).join(' · ');
     div.innerHTML = `<div class="route">${esc(names)}</div>
       <div class="cost">总费用 ¥${formatCost(p.cost)}</div>
@@ -376,10 +413,15 @@ function edgeGeometry(edge) {
   const dx = q.x - p.x, dy = q.y - p.y;
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len, ny = dx / len;
+  const travelDx = b.x - a.x, travelDy = b.y - a.y;
+  const travelLength = Math.hypot(travelDx, travelDy);
+  const inset = Math.min(Math.sqrt(Math.max(0, 30 * 30 - offset * offset)), travelLength / 2);
+  const ux = travelLength ? travelDx / travelLength : 0;
+  const uy = travelLength ? travelDy / travelLength : 0;
 
   return {
-    x1: a.x + nx * offset, y1: a.y + ny * offset,
-    x2: b.x + nx * offset, y2: b.y + ny * offset,
+    x1: a.x + nx * offset + ux * inset, y1: a.y + ny * offset + uy * inset,
+    x2: b.x + nx * offset - ux * inset, y2: b.y + ny * offset - uy * inset,
     mx: (a.x + b.x) / 2 + nx * offset, my: (a.y + b.y) / 2 + ny * offset
   };
 }
@@ -412,18 +454,23 @@ function renderGraph() {
     if (hlEdges.has(edge.id)) g.classList.add('highlight');
     if (state.selected?.type === 'edge' && state.selected.id === edge.id) g.classList.add('selected');
 
-    g.appendChild(el('line', { x1: geo.x1, y1: geo.y1, x2: geo.x2, y2: geo.y2, ...(edge.directed ? { 'marker-end': 'url(#arrow)' } : {}) }));
+    g.appendChild(el('line', { x1: geo.x1, y1: geo.y1, x2: geo.x2, y2: geo.y2, 'marker-end': 'url(#arrow)', ...(!edge.directed ? { 'marker-start': 'url(#arrow)' } : {}) }));
     g.appendChild(el('line', { class: 'hit', x1: geo.x1, y1: geo.y1, x2: geo.x2, y2: geo.y2 }));
     const label = edge.label ? `${edge.label} ¥${formatCost(edge.cost)}` : `¥${formatCost(edge.cost)}`;
-    const t = el('text', { x: geo.mx, y: geo.my });
+    const t = el('text', { x: geo.mx, y: edge.date ? geo.my - 5 : geo.my });
     t.textContent = label;
     g.appendChild(t);
+    if (edge.date) {
+      const dateText = el('text', { x: geo.mx, y: geo.my + 9 });
+      dateText.textContent = edge.date;
+      g.appendChild(dateText);
+    }
     content.appendChild(g);
   });
 
   // 再画节点
   state.nodes.forEach(n => {
-    const g = el('g', { class: 'node' });
+    const g = el('g', { class: 'node', tabindex: '0', role: 'button', 'aria-label': `节点 ${n.name}，打开删除菜单` });
     g.dataset.id = n.id;
     if (state.selected?.type === 'node' && state.selected.id === n.id) g.classList.add('selected');
     if (hlNodes.has(n.id)) g.classList.add('highlight');
@@ -440,8 +487,8 @@ function renderGraph() {
 }
 
 function renderAll() {
+  nodeMenu.hidden = true;
   renderSelects();
-  renderNodeList();
   renderEdgeList();
   renderPathList();
   renderGraph();
@@ -511,6 +558,7 @@ svg.addEventListener('pointerdown', e => {
   if (!nodeEl) return;
   const node = nodeById(nodeEl.dataset.id);
   if (!node) return;
+  nodeMenu.hidden = true;
   const p = svgPoint(e);
   drag = {
     id: node.id,
@@ -537,8 +585,7 @@ svg.addEventListener('pointermove', e => {
 svg.addEventListener('pointerup', () => {
   if (!drag) return;
   if (!drag.moved) {
-    state.selected = { type: 'node', id: drag.id };
-    renderGraph();
+    showNodeMenu(drag.id);
   }
   drag = null;
 });
@@ -549,17 +596,32 @@ svg.addEventListener('click', e => {
   if (e.target.closest('.node')) return; // 节点选中已在 mouseup 中处理
   const edgeEl = e.target.closest('.edge');
   if (edgeEl) {
+    nodeMenu.hidden = true;
     state.selected = { type: 'edge', id: edgeEl.dataset.id };
     renderGraph();
     return;
   }
   if (state.selected) {
     state.selected = null;
+    nodeMenu.hidden = true;
     renderGraph();
   }
 });
 
 document.addEventListener('keydown', e => {
+  const nodeEl = e.target.closest('.node');
+  if (nodeEl && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    showNodeMenu(nodeEl.dataset.id);
+    document.getElementById('deleteNodeBtn').focus();
+    return;
+  }
+  if (e.key === 'Escape' && !nodeMenu.hidden) {
+    nodeMenu.hidden = true;
+    state.selected = null;
+    renderGraph();
+    return;
+  }
   if (e.key === 'Delete' || e.key === 'Backspace') {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     if (state.selected) {
@@ -605,8 +667,9 @@ fileInput.addEventListener('change', e => {
       const edgeIds = new Set();
       const edges = data.edges.map((edge, i) => {
         if (!edge || typeof edge.id !== 'string' || !edge.id || edgeIds.has(edge.id) || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || edge.from === edge.to || !Number.isFinite(edge.cost) || edge.cost < 0 || typeof edge.label !== 'string' || typeof edge.directed !== 'boolean') throw new Error(`第 ${i + 1} 条路段数据无效、ID 重复或引用了不存在的节点`);
+        if (edge.date !== undefined && (typeof edge.date !== 'string' || !validDate(edge.date))) throw new Error(`第 ${i + 1} 条路段日期无效`);
         edgeIds.add(edge.id);
-        return { id: edge.id, from: edge.from, to: edge.to, cost: edge.cost, label: edge.label, directed: edge.directed };
+        return { id: edge.id, from: edge.from, to: edge.to, cost: edge.cost, label: edge.label, date: edge.date || '', directed: edge.directed };
       });
       if ((state.nodes.length || state.edges.length) && !confirm('导入将替换当前路线，未导出的更改会丢失。确定继续？')) return;
       state.nodes = nodes;
@@ -665,16 +728,19 @@ nodeName.addEventListener('keydown', e => {
   }
 });
 addEdgeBtn.addEventListener('click', addEdge);
+document.getElementById('swapEdgeEndpoints').addEventListener('click', () => {
+  const from = edgeFrom.value;
+  edgeFrom.value = edgeTo.value;
+  edgeTo.value = from;
+});
 calcBtn.addEventListener('click', computePaths);
 exportBtn.addEventListener('click', exportJSON);
 importBtn.addEventListener('click', () => fileInput.click());
 demoBtn.addEventListener('click', loadDemo);
 clearBtn.addEventListener('click', clearAll);
 
-nodeList.addEventListener('click', e => {
-  const id = e.target.dataset.delNode;
-  if (!id) return;
-  state.selected = { type: 'node', id };
+document.getElementById('deleteNodeBtn').addEventListener('click', () => {
+  if (state.selected?.type !== 'node') return;
   deleteSelected();
 });
 edgeList.addEventListener('click', e => {
