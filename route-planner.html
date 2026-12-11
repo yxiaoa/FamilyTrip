@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>路迹 · 路线费用规划</title>
+<style>
+  :root { --ink:#25252d; --muted:#85848d; --line:#ecebf0; --coral:#ed765f; --coral-dark:#d85f4c; }
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--ink); background:#fbfaf8; font:14px 'Noto Sans SC', 'DM Sans', "Microsoft YaHei", sans-serif; }
+  .shell { max-width:1500px; margin:auto; padding:0 45px 40px; }
+  .topbar { height:58px; border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .brand { display:flex; align-items:center; gap:8px; font-size:17px; font-weight:700; }
+  .brand-mark { width:25px; height:25px; line-height:25px; text-align:center; border-radius:7px; color:#fff; background:var(--coral); font-size:14px; }
+  .back { color:var(--coral-dark); text-decoration:none; font-size:12px; }
+  .page-heading { display:flex; align-items:end; justify-content:space-between; gap:16px; padding:32px 0 24px; }
+  h1 { margin:0; font-size:25px; } .page-heading p { color:var(--muted); font-size:12px; margin:9px 0 0; }
+  .heading-note { color:#a29fa6; font-size:11px; }
+  #app { display:grid; grid-template-columns:350px minmax(0,1fr); gap:16px; align-items:start; }
+  #panel, #canvas-wrap { background:#fff; border:1px solid #f0eef0; border-radius:10px; }
+  #panel { padding:18px; }
+  #panel h2 { font-size:14px; margin:22px 0 10px; } #panel h2:first-child { margin-top:0; }
+  .row { display:flex; gap:6px; margin-bottom:8px; align-items:center; }
+  input, select, button { min-width:0; font:12px inherit; font-family:inherit; font-size:12px; padding:9px; border:1px solid #e5e2e2; border-radius:6px; background:#fff; color:var(--ink); }
+  input:focus, select:focus { outline:2px solid #ed765f44; border-color:var(--coral); }
+  button { cursor:pointer; background:var(--coral); border-color:var(--coral); color:#fff; white-space:nowrap; }
+  button:hover { background:var(--coral-dark); } button.secondary { background:#fff; border-color:var(--line); color:#68666f; } button.secondary:hover { background:#fff3ef; }
+  .list { border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .list-item { display:flex; align-items:center; gap:4px; padding:7px 8px; border-bottom:1px solid var(--line); }
+  .list-item:last-child, .path-item:last-child { border-bottom:0; }
+  .list-item .name { flex:1; min-width:0; overflow-wrap:anywhere; line-height:1.5; }
+  .list-item .del, .list-item .edit { background:none; border:0; color:var(--coral-dark); padding:4px; }
+  .list-item .del:hover, .list-item .edit:hover { background:#fff0eb; }
+  .path-item { display:block; width:100%; text-align:left; white-space:normal; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:10px; color:var(--ink); background:#fff; }
+  .path-item:hover, .path-item.active { background:#fff3ef; } .path-item.active { box-shadow:inset 3px 0 var(--coral); }
+  .path-item .route { font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+  .path-item .cost { font-weight:700; color:var(--coral-dark); margin-top:4px; }
+  .path-item .segments { font-size:11px; color:var(--muted); margin-top:4px; line-height:1.6; overflow-wrap:anywhere; }
+  .empty, .result-note { color:#aaa; font-size:11px; padding:10px; line-height:1.6; }
+  .result-note { padding:0 0 8px; color:#a06f61; }
+  #canvas-wrap { position:sticky; top:16px; height:calc(100vh - 180px); min-height:500px; overflow:auto; background:#fdfcfb; }
+  svg { width:100%; height:100%; min-width:900px; min-height:600px; display:block; touch-action:none; }
+  .node { cursor:grab; } .node:active { cursor:grabbing; }
+  .node circle { fill:#fff; stroke:#d8b8ae; stroke-width:2; }
+  .node.selected circle { stroke:#9b84ce; stroke-width:3; }
+  .node.highlight circle { fill:#fff0eb; stroke:var(--coral); stroke-width:3; }
+  .node text { fill:var(--ink); pointer-events:none; user-select:none; }
+  .edge line { stroke:#bdb8b7; stroke-width:2; cursor:pointer; }
+  .edge .hit { stroke:transparent; stroke-width:16; }
+  .edge.selected line:not(.hit) { stroke:#9b84ce; stroke-width:3; }
+  .edge.highlight line:not(.hit) { stroke:var(--coral); stroke-width:3; }
+  .edge text { font-size:11px; fill:#777; text-anchor:middle; paint-order:stroke; stroke:#fdfcfb; stroke-width:4; stroke-linejoin:round; pointer-events:none; user-select:none; }
+  .edge.highlight text { fill:var(--coral-dark); font-weight:600; }
+  .hint { position:sticky; bottom:12px; left:12px; width:max-content; max-width:calc(100% - 24px); margin-top:-40px; background:#fffffff0; padding:7px 10px; border-radius:6px; font-size:11px; color:var(--muted); pointer-events:none; }
+  dialog { border:0; border-radius:12px; padding:24px; width:min(440px,calc(100% - 30px)); box-shadow:0 20px 60px #30251f33; color:var(--ink); }
+  dialog::backdrop { background:#30251f55; } dialog h2 { margin:0 0 16px; font-size:18px; }
+  dialog label { display:block; color:#777; font-size:11px; margin:12px 0; } dialog input, dialog select { display:block; width:100%; margin-top:6px; }
+  .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
+  @media(max-width:900px) { .shell { padding:0 24px 30px; } #app { grid-template-columns:310px minmax(0,1fr); } }
+  @media(max-width:680px) { .shell { padding:0 16px 30px; } .page-heading { display:block; padding:24px 0 18px; } .heading-note { display:block; margin-top:8px; } #app { display:flex; flex-direction:column-reverse; } #panel, #canvas-wrap { width:100%; } #canvas-wrap { position:relative; top:auto; height:390px; min-height:0; } }
+</style>
+</head>
+<body>
+<div class="shell">
+<header class="topbar"><div class="brand"><span class="brand-mark">✦</span><span>路迹</span></div><a class="back" href="index.html">← 返回行迹</a></header>
+<section class="page-heading"><div><h1>路线费用规划</h1><p>连接旅途中的地点，比较每一种出发方式</p></div><span class="heading-note">数据仅保存在当前页面，请导出 JSON 留存</span></section>
+<div id="app">
+  <aside id="panel">
+    <h2>节点</h2>
+    <div class="row">
+      <input id="nodeName" aria-label="节点名称" placeholder="节点名称，如 上海" maxlength="40" style="flex:1">
+      <button id="addNodeBtn">添加</button>
+    </div>
+    <div class="list" id="nodeList"></div>
+
+    <h2>路段（边）</h2>
+    <div class="row">
+      <select id="edgeFrom" aria-label="路段起点" style="flex:1"></select>
+      <span>→</span>
+      <select id="edgeTo" aria-label="路段终点" style="flex:1"></select>
+    </div>
+    <div class="row">
+      <input id="edgeCost" type="number" min="0" step="any" aria-label="路段费用" placeholder="费用" style="width:90px">
+      <input id="edgeLabel" aria-label="交通方式" maxlength="40" placeholder="方式（可选，如 飞机）" style="flex:1">
+    </div>
+    <div class="row">
+      <select id="edgeDir" aria-label="路段方向" style="flex:1">
+        <option value="bi">双向</option>
+        <option value="one">单向</option>
+      </select>
+      <button id="addEdgeBtn">添加路段</button>
+    </div>
+    <div class="list" id="edgeList"></div>
+
+    <h2>路径计算</h2>
+    <div class="row">
+      <select id="startSel" aria-label="路径起点" style="flex:1"></select>
+      <span>→</span>
+      <select id="endSel" aria-label="路径终点" style="flex:1"></select>
+    </div>
+    <div class="row">
+      <button id="calcBtn" style="flex:1">计算所有路径</button>
+    </div>
+    <div id="resultNote" class="result-note" aria-live="polite" hidden></div>
+    <div class="list" id="pathList"></div>
+
+    <h2>数据</h2>
+    <div class="row">
+      <button id="exportBtn" class="secondary" style="flex:1">导出 JSON</button>
+      <button id="importBtn" class="secondary" style="flex:1">导入 JSON</button>
+    </div>
+    <div class="row">
+      <button id="demoBtn" class="secondary" style="flex:1">加载示例</button>
+      <button id="clearBtn" class="secondary" style="flex:1">全部清空</button>
+    </div>
+    <input type="file" id="fileInput" accept=".json" hidden>
+  </aside>
+
+  <main id="canvas-wrap">
+    <svg id="canvas">
+      <defs>
+        <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+          <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#eceef1" stroke-width="1"/>
+        </pattern>
+        <marker id="arrow" viewBox="0 0 10 10" refX="29" refY="5" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#aaa"/></marker>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#grid)"/>
+      <g id="content"></g>
+    </svg>
+    <div class="hint">拖动节点调整位置 · 点击节点或路段后按 Delete 删除 · 画布可滚动</div>
+  </main>
+</div>
+</div>
+<dialog id="editEdgeDialog">
+  <form id="editEdgeForm">
+    <h2>编辑路段</h2>
+    <label>费用<input id="editEdgeCost" type="number" min="0" step="any" required></label>
+    <label>交通方式<input id="editEdgeLabel" maxlength="40"></label>
+    <label>方向<select id="editEdgeDir"><option value="bi">双向</option><option value="one">单向（按原起点到终点）</option></select></label>
+    <div class="dialog-actions"><button type="button" class="secondary" id="cancelEditEdge">取消</button><button type="submit">保存路段</button></div>
+  </form>
+</dialog>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+
+const svg = document.getElementById('canvas');
+const content = document.getElementById('content');
+const nodeName = document.getElementById('nodeName');
+const addNodeBtn = document.getElementById('addNodeBtn');
+const nodeList = document.getElementById('nodeList');
+const edgeFrom = document.getElementById('edgeFrom');
+const edgeTo = document.getElementById('edgeTo');
+const edgeCost = document.getElementById('edgeCost');
+const edgeLabel = document.getElementById('edgeLabel');
+const edgeDir = document.getElementById('edgeDir');
+const addEdgeBtn = document.getElementById('addEdgeBtn');
+const edgeList = document.getElementById('edgeList');
+const startSel = document.getElementById('startSel');
+const endSel = document.getElementById('endSel');
+const calcBtn = document.getElementById('calcBtn');
+const pathList = document.getElementById('pathList');
+const resultNote = document.getElementById('resultNote');
+const exportBtn = document.getElementById('exportBtn');
+const importBtn = document.getElementById('importBtn');
+const demoBtn = document.getElementById('demoBtn');
+const clearBtn = document.getElementById('clearBtn');
+const fileInput = document.getElementById('fileInput');
+const editEdgeDialog = document.getElementById('editEdgeDialog');
+const editEdgeForm = document.getElementById('editEdgeForm');
+const editEdgeCost = document.getElementById('editEdgeCost');
+const editEdgeLabel = document.getElementById('editEdgeLabel');
+const editEdgeDir = document.getElementById('editEdgeDir');
+
+const state = {
+  nodes: [],
+  edges: [],
+  paths: [],
+  selected: null,          // {type:'node'|'edge', id}
+  highlightPathIndex: null,
+  pathMessage: ''
+};
+let editingEdgeId = null;
+
+/* ---------- 工具函数 ---------- */
+function uid(prefix) {
+  return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function nodeById(id) { return state.nodes.find(n => n.id === id); }
+function formatCost(cost) {
+  if (cost !== 0 && Math.abs(cost) < 1e-20) return String(cost);
+  return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 20 }).format(cost);
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function el(tag, attrs = {}) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function invalidatePaths() {
+  state.paths = [];
+  state.highlightPathIndex = null;
+  state.pathMessage = '';
+}
+
+/* ---------- 节点 / 边操作 ---------- */
+function addNode(name) {
+  name = name.trim();
+  if (!name) { alert('请输入节点名称'); return; }
+  const idx = state.nodes.length;
+  const col = idx % 5, row = Math.floor(idx / 5);
+  state.nodes.push({
+    id: uid('n'),
+    name,
+    x: 130 + col * 160,
+    y: 110 + row * 130
+  });
+  invalidatePaths();
+  renderAll();
+}
+
+function addEdge() {
+  const from = edgeFrom.value, to = edgeTo.value;
+  const cost = Number(edgeCost.value);
+  if (!from || !to) return alert('请选择起点和终点');
+  if (from === to) return alert('起点和终点不能相同');
+  if (edgeCost.value === '' || !Number.isFinite(cost) || cost < 0) return alert('请输入不小于 0 的有效费用');
+  state.edges.push({
+    id: uid('e'),
+    from, to,
+    cost,
+    label: edgeLabel.value.trim(),
+    directed: edgeDir.value === 'one'
+  });
+  edgeCost.value = '';
+  edgeLabel.value = '';
+  invalidatePaths();
+  renderAll();
+}
+
+function openEdgeEditor(id) {
+  const edge = state.edges.find(e => e.id === id);
+  if (!edge) return;
+  editingEdgeId = id;
+  editEdgeCost.value = edge.cost;
+  editEdgeLabel.value = edge.label;
+  editEdgeDir.value = edge.directed ? 'one' : 'bi';
+  editEdgeDialog.showModal();
+}
+
+editEdgeForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const edge = state.edges.find(e => e.id === editingEdgeId);
+  const cost = Number(editEdgeCost.value);
+  if (!edge) { alert('路段不存在，请重新选择'); editEdgeDialog.close(); return; }
+  if (editEdgeCost.value === '' || !Number.isFinite(cost) || cost < 0) { alert('请输入不小于 0 的有效费用'); return; }
+  edge.cost = cost;
+  edge.label = editEdgeLabel.value.trim();
+  edge.directed = editEdgeDir.value === 'one';
+  invalidatePaths();
+  editEdgeDialog.close();
+  renderAll();
+});
+document.getElementById('cancelEditEdge').addEventListener('click', () => editEdgeDialog.close());
+
+function deleteSelected() {
+  const s = state.selected;
+  if (!s) return;
+  if (s.type === 'node') {
+    state.nodes = state.nodes.filter(n => n.id !== s.id);
+    state.edges = state.edges.filter(e => e.from !== s.id && e.to !== s.id);
+  } else {
+    state.edges = state.edges.filter(e => e.id !== s.id);
+  }
+  state.selected = null;
+  invalidatePaths();
+  renderAll();
+}
+
+/* ---------- 渲染 ---------- */
+function fillSelect(sel, includeEmpty, emptyLabel) {
+  const prev = sel.value;
+  sel.innerHTML = '';
+  if (includeEmpty) {
+    const o = document.createElement('option');
+    o.value = ''; o.textContent = emptyLabel || '请选择';
+    sel.appendChild(o);
+  }
+  state.nodes.forEach(n => {
+    const o = document.createElement('option');
+    o.value = n.id; o.textContent = n.name;
+    sel.appendChild(o);
+  });
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+function renderSelects() {
+  fillSelect(edgeFrom, false);
+  fillSelect(edgeTo, false);
+  fillSelect(startSel, true, '起点');
+  fillSelect(endSel, true, '终点');
+}
+
+function renderNodeList() {
+  nodeList.innerHTML = '';
+  if (!state.nodes.length) { nodeList.innerHTML = '<div class="empty">暂无节点</div>'; return; }
+  state.nodes.forEach(n => {
+    const div = document.createElement('div');
+    div.className = 'list-item';
+    div.innerHTML = `<span class="name">${esc(n.name)}</span>
+      <button class="del" data-del-node="${esc(n.id)}" aria-label="删除 ${esc(n.name)}">删除</button>`;
+    nodeList.appendChild(div);
+  });
+}
+
+function renderEdgeList() {
+  edgeList.innerHTML = '';
+  if (!state.edges.length) { edgeList.innerHTML = '<div class="empty">暂无路段</div>'; return; }
+  state.edges.forEach(e => {
+    const a = nodeById(e.from), b = nodeById(e.to);
+    if (!a || !b) return;
+    const arrow = e.directed ? '→' : '↔';
+    const label = e.label ? ` · ${esc(e.label)}` : '';
+    const div = document.createElement('div');
+    div.className = 'list-item';
+    div.innerHTML = `<span class="name">${esc(a.name)} ${arrow} ${esc(b.name)} · ¥${formatCost(e.cost)}${label}</span>
+      <button class="edit" data-edit-edge="${esc(e.id)}" aria-label="编辑 ${esc(a.name)} 到 ${esc(b.name)} 的路段">编辑</button>
+      <button class="del" data-del-edge="${esc(e.id)}" aria-label="删除 ${esc(a.name)} 到 ${esc(b.name)} 的路段">删除</button>`;
+    edgeList.appendChild(div);
+  });
+}
+
+function renderPathList() {
+  pathList.innerHTML = '';
+  resultNote.hidden = !state.pathMessage;
+  resultNote.textContent = state.pathMessage;
+  if (!state.paths.length) {
+    pathList.innerHTML = `<div class="empty">${state.pathMessage ? '没有可达路径' : '选择起点和终点后点击“计算所有路径”'}</div>`;
+    return;
+  }
+  state.paths.forEach((p, i) => {
+    const div = document.createElement('button');
+    div.type = 'button';
+    div.className = 'path-item' + (i === state.highlightPathIndex ? ' active' : '');
+    div.setAttribute('aria-pressed', String(i === state.highlightPathIndex));
+    const names = p.nodes.map(id => nodeById(id)?.name || '?').join(' → ');
+    const segs = p.edgeIds.map((eid, segmentIndex) => {
+      const e = state.edges.find(x => x.id === eid);
+      if (!e) return '';
+      const a = nodeById(p.nodes[segmentIndex])?.name || '?';
+      const b = nodeById(p.nodes[segmentIndex + 1])?.name || '?';
+      return `${a}→${b} ${e.label ? e.label + ' ' : ''}¥${formatCost(e.cost)}`;
+    }).filter(Boolean).join(' · ');
+    div.innerHTML = `<div class="route">${esc(names)}</div>
+      <div class="cost">总费用 ¥${formatCost(p.cost)}</div>
+      <div class="segments">${esc(segs)}</div>`;
+    div.addEventListener('click', () => {
+      state.highlightPathIndex = i;
+      renderPathList();
+      renderGraph();
+    });
+    pathList.appendChild(div);
+  });
+}
+
+function edgeGeometry(edge) {
+  const a = nodeById(edge.from), b = nodeById(edge.to);
+  const same = state.edges.filter(e => (e.from === edge.from && e.to === edge.to) || (e.from === edge.to && e.to === edge.from));
+  const idx = same.findIndex(e => e.id === edge.id);
+  const offset = same.length > 1 ? (idx - (same.length - 1) / 2) * 22 : 0;
+
+  // 用排序后的端点确定法线方向，使同对节点的多条边偏移方向一致
+  const [p, q] = edge.from < edge.to ? [a, b] : [b, a];
+  const dx = q.x - p.x, dy = q.y - p.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+
+  return {
+    x1: a.x + nx * offset, y1: a.y + ny * offset,
+    x2: b.x + nx * offset, y2: b.y + ny * offset,
+    mx: (a.x + b.x) / 2 + nx * offset, my: (a.y + b.y) / 2 + ny * offset
+  };
+}
+
+function getHighlightEdgeIds() {
+  if (state.highlightPathIndex == null) return new Set();
+  const p = state.paths[state.highlightPathIndex];
+  return new Set(p ? p.edgeIds : []);
+}
+function getHighlightNodeIds() {
+  if (state.highlightPathIndex == null) return new Set();
+  const p = state.paths[state.highlightPathIndex];
+  return new Set(p ? p.nodes : []);
+}
+
+function renderGraph() {
+  svg.style.minWidth = `${Math.max(900, ...state.nodes.map(n => n.x + 60))}px`;
+  svg.style.minHeight = `${Math.max(600, ...state.nodes.map(n => n.y + 60))}px`;
+  content.innerHTML = '';
+  const hlEdges = getHighlightEdgeIds();
+  const hlNodes = getHighlightNodeIds();
+
+  // 先画边（节点后画会盖住线的端点，视觉更自然）
+  state.edges.forEach(edge => {
+    const a = nodeById(edge.from), b = nodeById(edge.to);
+    if (!a || !b) return;
+    const geo = edgeGeometry(edge);
+    const g = el('g', { class: 'edge' });
+    g.dataset.id = edge.id;
+    if (hlEdges.has(edge.id)) g.classList.add('highlight');
+    if (state.selected?.type === 'edge' && state.selected.id === edge.id) g.classList.add('selected');
+
+    g.appendChild(el('line', { x1: geo.x1, y1: geo.y1, x2: geo.x2, y2: geo.y2, ...(edge.directed ? { 'marker-end': 'url(#arrow)' } : {}) }));
+    g.appendChild(el('line', { class: 'hit', x1: geo.x1, y1: geo.y1, x2: geo.x2, y2: geo.y2 }));
+    const label = edge.label ? `${edge.label} ¥${formatCost(edge.cost)}` : `¥${formatCost(edge.cost)}`;
+    const t = el('text', { x: geo.mx, y: geo.my });
+    t.textContent = label;
+    g.appendChild(t);
+    content.appendChild(g);
+  });
+
+  // 再画节点
+  state.nodes.forEach(n => {
+    const g = el('g', { class: 'node' });
+    g.dataset.id = n.id;
+    if (state.selected?.type === 'node' && state.selected.id === n.id) g.classList.add('selected');
+    if (hlNodes.has(n.id)) g.classList.add('highlight');
+
+    g.appendChild(el('circle', { cx: n.x, cy: n.y, r: 26 }));
+    const t = el('text', {
+      x: n.x, y: n.y, 'text-anchor': 'middle', 'dominant-baseline': 'central',
+      'font-size': n.name.length > 4 ? 10 : 12
+    });
+    t.textContent = n.name;
+    g.appendChild(t);
+    content.appendChild(g);
+  });
+}
+
+function renderAll() {
+  renderSelects();
+  renderNodeList();
+  renderEdgeList();
+  renderPathList();
+  renderGraph();
+}
+
+/* ---------- 路径枚举 ---------- */
+function computePaths() {
+  const start = startSel.value, end = endSel.value;
+  if (!start || !end) return alert('请选择起点和终点');
+  if (start === end) return alert('起点和终点不能相同');
+
+  const adj = Object.create(null);
+  state.edges.forEach(e => {
+    (adj[e.from] = adj[e.from] || []).push({ to: e.to, edge: e });
+    if (!e.directed) (adj[e.to] = adj[e.to] || []).push({ to: e.from, edge: e });
+  });
+
+  const results = [];
+  const visited = new Set();
+  let truncated = false;
+
+  function dfs(cur, nodePath, edgePath, cost) {
+    if (truncated) return;
+    if (cur === end) {
+      if (results.length === 1000) { truncated = true; return; }
+      results.push({
+        nodes: [...nodePath],
+        edgeIds: edgePath.map(e => e.id),
+        cost
+      });
+      return;
+    }
+    visited.add(cur);
+    for (const { to, edge } of (adj[cur] || [])) {
+      if (visited.has(to)) continue;
+      nodePath.push(to);
+      edgePath.push(edge);
+      dfs(to, nodePath, edgePath, cost + Number(edge.cost));
+      edgePath.pop();
+      nodePath.pop();
+      if (truncated) break;
+    }
+    visited.delete(cur);
+  }
+
+  dfs(start, [start], [], 0);
+  results.sort((a, b) => a.cost - b.cost);
+  state.paths = results;
+  state.highlightPathIndex = results.length ? 0 : null;
+  state.pathMessage = truncated ? '路径超过 1000 条，仅显示先枚举到的 1000 条并按费用排序，不保证包含最低价。' : `找到 ${results.length} 条路径，按费用从低到高排序。`;
+  renderPathList();
+  renderGraph();
+}
+
+/* ---------- 拖拽与选中 ---------- */
+function svgPoint(e) {
+  const point = svg.createSVGPoint();
+  point.x = e.clientX;
+  point.y = e.clientY;
+  return point.matrixTransform(svg.getScreenCTM().inverse());
+}
+
+let drag = null;
+svg.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const nodeEl = e.target.closest('.node');
+  if (!nodeEl) return;
+  const node = nodeById(nodeEl.dataset.id);
+  if (!node) return;
+  const p = svgPoint(e);
+  drag = {
+    id: node.id,
+    dx: p.x - node.x, dy: p.y - node.y,
+    startX: e.clientX, startY: e.clientY,
+    moved: false
+  };
+  svg.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+
+svg.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (Math.abs(e.clientX - drag.startX) > 3 || Math.abs(e.clientY - drag.startY) > 3) drag.moved = true;
+  if (!drag.moved) return;
+  const p = svgPoint(e);
+  const node = nodeById(drag.id);
+  if (!node) return;
+  node.x = Math.max(26, Math.min(svg.clientWidth - 26, p.x - drag.dx));
+  node.y = Math.max(26, Math.min(svg.clientHeight - 26, p.y - drag.dy));
+  renderGraph();
+});
+
+svg.addEventListener('pointerup', () => {
+  if (!drag) return;
+  if (!drag.moved) {
+    state.selected = { type: 'node', id: drag.id };
+    renderGraph();
+  }
+  drag = null;
+});
+svg.addEventListener('pointercancel', () => { drag = null; });
+window.addEventListener('blur', () => { drag = null; });
+
+svg.addEventListener('click', e => {
+  if (e.target.closest('.node')) return; // 节点选中已在 mouseup 中处理
+  const edgeEl = e.target.closest('.edge');
+  if (edgeEl) {
+    state.selected = { type: 'edge', id: edgeEl.dataset.id };
+    renderGraph();
+    return;
+  }
+  if (state.selected) {
+    state.selected = null;
+    renderGraph();
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (state.selected) {
+      e.preventDefault();
+      deleteSelected();
+    }
+  }
+});
+
+/* ---------- JSON 导入导出 ---------- */
+function exportJSON() {
+  const data = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    nodes: state.nodes,
+    edges: state.edges
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'route-plan.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+fileInput.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const data = JSON.parse(ev.target.result);
+      if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) throw new Error('缺少 nodes 或 edges 数组');
+      const nodeIds = new Set();
+      const nodes = data.nodes.map((n, i) => {
+        if (!n || typeof n.id !== 'string' || !n.id || nodeIds.has(n.id) || typeof n.name !== 'string' || !n.name.trim() || !Number.isFinite(n.x) || !Number.isFinite(n.y)) throw new Error(`第 ${i + 1} 个节点数据无效或 ID 重复`);
+        nodeIds.add(n.id);
+        return { id: n.id, name: n.name, x: n.x, y: n.y };
+      });
+      const edgeIds = new Set();
+      const edges = data.edges.map((edge, i) => {
+        if (!edge || typeof edge.id !== 'string' || !edge.id || edgeIds.has(edge.id) || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || edge.from === edge.to || !Number.isFinite(edge.cost) || edge.cost < 0 || typeof edge.label !== 'string' || typeof edge.directed !== 'boolean') throw new Error(`第 ${i + 1} 条路段数据无效、ID 重复或引用了不存在的节点`);
+        edgeIds.add(edge.id);
+        return { id: edge.id, from: edge.from, to: edge.to, cost: edge.cost, label: edge.label, directed: edge.directed };
+      });
+      if ((state.nodes.length || state.edges.length) && !confirm('导入将替换当前路线，未导出的更改会丢失。确定继续？')) return;
+      state.nodes = nodes;
+      state.edges = edges;
+      state.selected = null;
+      invalidatePaths();
+      renderAll();
+    } catch (err) {
+      alert('导入失败：' + err.message);
+    }
+  };
+  reader.onerror = () => alert('读取文件失败，请重试');
+  reader.readAsText(file);
+  fileInput.value = '';
+});
+
+/* ---------- 示例与清空 ---------- */
+function loadDemo() {
+  if ((state.nodes.length || state.edges.length) && !confirm('加载示例将替换当前路线，未导出的更改会丢失。确定继续？')) return;
+  const sh = { id: uid('n'), name: '上海', x: 140, y: 120 };
+  const gz = { id: uid('n'), name: '广州', x: 360, y: 360 };
+  const sz = { id: uid('n'), name: '深圳', x: 560, y: 300 };
+  const hk = { id: uid('n'), name: '香港', x: 740, y: 420 };
+  state.nodes = [sh, gz, sz, hk];
+  state.edges = [
+    { id: uid('e'), from: sh.id, to: gz.id, cost: 800, label: '飞机', directed: false },
+    { id: uid('e'), from: sh.id, to: sz.id, cost: 600, label: '高铁', directed: false },
+    { id: uid('e'), from: gz.id, to: hk.id, cost: 200, label: '火车', directed: false },
+    { id: uid('e'), from: sz.id, to: hk.id, cost: 100, label: '火车', directed: false },
+    { id: uid('e'), from: sh.id, to: hk.id, cost: 1200, label: '直飞', directed: false }
+  ];
+  state.selected = null;
+  invalidatePaths();
+  renderAll();
+}
+
+function clearAll() {
+  if (!confirm('确定清空所有节点和路段？')) return;
+  state.nodes = [];
+  state.edges = [];
+  state.selected = null;
+  invalidatePaths();
+  renderAll();
+}
+
+/* ---------- 事件绑定 ---------- */
+addNodeBtn.addEventListener('click', () => {
+  addNode(nodeName.value);
+  nodeName.value = '';
+  nodeName.focus();
+});
+nodeName.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    addNode(nodeName.value);
+    nodeName.value = '';
+  }
+});
+addEdgeBtn.addEventListener('click', addEdge);
+calcBtn.addEventListener('click', computePaths);
+exportBtn.addEventListener('click', exportJSON);
+importBtn.addEventListener('click', () => fileInput.click());
+demoBtn.addEventListener('click', loadDemo);
+clearBtn.addEventListener('click', clearAll);
+
+nodeList.addEventListener('click', e => {
+  const id = e.target.dataset.delNode;
+  if (!id) return;
+  state.selected = { type: 'node', id };
+  deleteSelected();
+});
+edgeList.addEventListener('click', e => {
+  const editId = e.target.dataset.editEdge;
+  if (editId) { openEdgeEditor(editId); return; }
+  const id = e.target.dataset.delEdge;
+  if (!id) return;
+  state.selected = { type: 'edge', id };
+  deleteSelected();
+});
+[startSel, endSel].forEach(sel => sel.addEventListener('change', () => {
+  invalidatePaths();
+  renderPathList();
+  renderGraph();
+}));
+
+/* 初始渲染 */
+renderAll();
+</script>
+</body>
+</html>
