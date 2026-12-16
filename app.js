@@ -682,7 +682,7 @@ function renderTimeline() {
       ? `<div class="schedule-overrun" role="status">超出当日结束时间 ${Math.floor(overtimeMinutes / 60)}小时${overtimeMinutes % 60 ? `${overtimeMinutes % 60}分钟` : ''}</div>`
       : '';
     return `<section class="day-column" data-day="${dayIndex}">
-      <div class="day-column-header"><div class="day-heading"><div class="day-heading-meta"><span class="day-label">DAY ${dayNumber}</span><small>${formatDate(date)}</small></div><div class="day-heading-line"><h3>${escapeHtml(day.title)}</h3><button class="day-title-edit" type="button" data-edit-day-title="${dayIndex}" aria-label="修改 DAY ${dayNumber} 标题" title="修改标题">✎</button></div><div class="day-title-editor" data-day-title-editor="${dayIndex}" hidden><input type="text" maxlength="60" aria-label="每日标题"><button type="button" data-save-day-title="${dayIndex}">保存</button><button type="button" data-cancel-day-title="${dayIndex}">取消</button></div></div><div class="day-plan-actions"><label class="day-start">开始 <input data-day-start="${dayIndex}" type="time" value="${day.startTime}"></label><label class="day-start">结束 <input data-day-end="${dayIndex}" type="time" value="${day.endTime || '21:00'}"></label><button class="plan-button" data-day="${dayIndex}" data-action="add-day-alternative">＋ 备用整日</button>${dayAlternatives}</div></div>
+      <div class="day-column-header"><div class="day-heading"><div class="day-heading-meta"><span class="day-label">DAY ${dayNumber}</span><small>${formatDate(date)}</small>${!day.isDayZero && trip.days.length - (hasDayZero ? 1 : 0) > 1 ? `<div class="day-reorder"><span class="day-drag-handle" draggable="true" data-day="${dayIndex}" title="拖动整天调整顺序" aria-hidden="true">⠿</span><button type="button" data-move-day="${dayIndex}" data-direction="-1" aria-label="将 DAY ${dayNumber} 左移一天" title="左移一天"${dayIndex === (hasDayZero ? 1 : 0) ? ' disabled' : ''}>‹</button><button type="button" data-move-day="${dayIndex}" data-direction="1" aria-label="将 DAY ${dayNumber} 右移一天" title="右移一天"${dayIndex === trip.days.length - 1 ? ' disabled' : ''}>›</button></div>` : ''}</div><div class="day-heading-line"><h3>${escapeHtml(day.title)}</h3><button class="day-title-edit" type="button" data-edit-day-title="${dayIndex}" aria-label="修改 DAY ${dayNumber} 标题" title="修改标题">✎</button></div><div class="day-title-editor" data-day-title-editor="${dayIndex}" hidden><input type="text" maxlength="60" aria-label="每日标题"><button type="button" data-save-day-title="${dayIndex}">保存</button><button type="button" data-cancel-day-title="${dayIndex}">取消</button></div></div><div class="day-plan-actions"><label class="day-start">开始 <input data-day-start="${dayIndex}" type="time" value="${day.startTime}"></label><label class="day-start">结束 <input data-day-end="${dayIndex}" type="time" value="${day.endTime || '21:00'}"></label><button class="plan-button" data-day="${dayIndex}" data-action="add-day-alternative">＋ 备用整日</button>${dayAlternatives}</div></div>
       <div class="timeline">${activityHtml}${endGap}${overtimeHtml}<div class="day-end-marker"><span>当日结束</span><time>${formatTime(dayEnd)}</time></div><button class="day-add-button" data-action="add-day-activity" data-day="${dayIndex}">＋ 添加安排</button></div>
     </section>`;
   }).join('');
@@ -787,6 +787,30 @@ function renderTimeline() {
     if (action === 'up' || action === 'down') { persist(); renderTimeline(); showToast('顺序已调整，后续时间自动顺延'); }
   }));
   let draggedActivity = null;
+  let draggedDay = null;
+  const clearDayDropIndicators = () => daysBoard.querySelectorAll('.day-drop-before, .day-drop-after').forEach(column => column.classList.remove('day-drop-before', 'day-drop-after'));
+  daysBoard.querySelectorAll('[data-move-day]').forEach(button => button.addEventListener('click', () => {
+    const sourceIndex = Number(button.dataset.moveDay);
+    const direction = Number(button.dataset.direction);
+    const targetIndex = sourceIndex + direction;
+    moveDay(sourceIndex, direction < 0 ? targetIndex : targetIndex + 1);
+    const movedButton = daysBoard.querySelector(`[data-move-day="${targetIndex}"][data-direction="${direction}"]:not(:disabled)`)
+      || daysBoard.querySelector(`[data-move-day="${targetIndex}"]:not(:disabled)`);
+    movedButton?.focus();
+  }));
+  daysBoard.querySelectorAll('.day-drag-handle').forEach(handle => {
+    handle.addEventListener('dragstart', event => {
+      draggedDay = Number(handle.dataset.day);
+      handle.closest('.day-column').classList.add('is-day-dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', 'day');
+    });
+    handle.addEventListener('dragend', () => {
+      draggedDay = null;
+      handle.closest('.day-column').classList.remove('is-day-dragging');
+      clearDayDropIndicators();
+    });
+  });
   daysBoard.querySelectorAll('.activity-card').forEach(card => {
     card.addEventListener('dragstart', event => {
       draggedActivity = { dayIndex: Number(card.dataset.day), activityIndex: Number(card.dataset.index) };
@@ -807,10 +831,10 @@ function renderTimeline() {
     });
     card.addEventListener('dragleave', () => card.classList.remove('is-drag-over'));
     card.addEventListener('drop', event => {
+      if (!draggedActivity) return;
       event.preventDefault();
       event.stopPropagation();
       card.classList.remove('is-drag-over');
-      if (!draggedActivity) return;
       const targetDayIndex = Number(card.dataset.day);
       const targetIndex = Number(card.dataset.index);
       moveActivity(draggedActivity.dayIndex, draggedActivity.activityIndex, targetDayIndex, targetIndex);
@@ -819,18 +843,40 @@ function renderTimeline() {
   });
   daysBoard.querySelectorAll('.day-column').forEach(column => {
     column.addEventListener('dragover', event => {
+      if (draggedDay !== null) {
+        const targetIndex = Number(column.dataset.day);
+        clearDayDropIndicators();
+        if (trip.days[targetIndex].isDayZero) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const before = event.clientX < column.getBoundingClientRect().left + column.offsetWidth / 2;
+        column.classList.add(before ? 'day-drop-before' : 'day-drop-after');
+        return;
+      }
       if (!draggedActivity) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       column.classList.add('is-drag-over');
     });
     column.addEventListener('dragleave', event => {
-      if (!column.contains(event.relatedTarget)) column.classList.remove('is-drag-over');
+      if (!column.contains(event.relatedTarget)) column.classList.remove('is-drag-over', 'day-drop-before', 'day-drop-after');
     });
     column.addEventListener('drop', event => {
+      if (draggedDay !== null) {
+        const targetIndex = Number(column.dataset.day);
+        if (trip.days[targetIndex].isDayZero) return;
+        event.preventDefault();
+        const before = event.clientX < column.getBoundingClientRect().left + column.offsetWidth / 2;
+        const sourceIndex = draggedDay;
+        draggedDay = null;
+        clearDayDropIndicators();
+        column.classList.remove('is-day-dragging');
+        moveDay(sourceIndex, targetIndex + (before ? 0 : 1));
+        return;
+      }
+      if (!draggedActivity) return;
       event.preventDefault();
       column.classList.remove('is-drag-over');
-      if (!draggedActivity) return;
       moveActivity(draggedActivity.dayIndex, draggedActivity.activityIndex, Number(column.dataset.day), trip.days[Number(column.dataset.day)].activities.length);
       draggedActivity = null;
     });
@@ -909,6 +955,23 @@ function renderTimeline() {
       }
     });
   });
+}
+function moveDay(sourceIndex, insertionIndex) {
+  const trip = currentTrip();
+  const firstTripDay = trip.days[0]?.isDayZero ? 1 : 0;
+  if (sourceIndex < firstTripDay || sourceIndex >= trip.days.length || insertionIndex < firstTripDay || insertionIndex > trip.days.length) return;
+  const targetIndex = insertionIndex > sourceIndex ? insertionIndex - 1 : insertionIndex;
+  if (sourceIndex === targetIndex) return;
+  const selected = trip.days[selectedDay];
+  const [day] = trip.days.splice(sourceIndex, 1);
+  trip.days.splice(targetIndex, 0, day);
+  selectedDay = trip.days.indexOf(selected);
+  trip.days.forEach((item, index) => {
+    if (!item.isTitleCustom && /^第 \d+ 天$/.test(item.title)) item.title = `第 ${index + 1 - firstTripDay} 天`;
+  });
+  persist();
+  renderTimeline();
+  showToast('整日安排顺序已调整，日期已更新');
 }
 function moveActivity(sourceDayIndex, sourceIndex, targetDayIndex, targetIndex) {
   const trip = currentTrip();
