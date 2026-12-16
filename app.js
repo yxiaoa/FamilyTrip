@@ -1444,6 +1444,7 @@ document.querySelector('#newTripButton').addEventListener('click', () => {
   const iso = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   selectedExampleTrip = null;
   $('#newTripExample').value = '';
+  $('#newTripUploadFile').value = '';
   $('#newTripExampleHint').textContent = '选择示例后，可以继续修改行程名称、目的地、日期和同行人数。';
   $('#newTripName').value = '';
   $('#newTripDestination').value = '';
@@ -1511,6 +1512,22 @@ $('#newTripExampleFile').addEventListener('change', async event => {
     $('#newTripExampleHint').textContent = '示例载入失败，请确认 JSON 文件格式正确后重试。';
     console.error(`无法载入行程示例 ${path}`, error);
     showToast('示例载入失败，请确认 JSON 文件格式正确');
+  }
+});
+$('#uploadNewTripFile').addEventListener('click', () => $('#newTripUploadFile').click());
+$('#newTripUploadFile').addEventListener('change', async event => {
+  const input = event.target;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const fileData = JSON.parse(await file.text());
+    activateNewTripExample(fileData);
+    $('#newTripExample').value = '';
+  } catch (error) {
+    console.error(`无法载入行程文件 ${file.name}`, error);
+    $('#newTripExampleHint').textContent = '行程文件载入失败，请确认文件格式正确后重试。';
+    showToast(`无法载入行程文件：${error.message}`);
   }
 });
 $('#displayCurrency').addEventListener('change', event => {

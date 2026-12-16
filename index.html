@@ -98,10 +98,12 @@
         <div class="dialog-heading"><div><span class="day-label">新建旅行</span><h2>创建一份新的行程计划</h2></div><button class="close-dialog" type="button" id="closeTripDialog" aria-label="关闭">×</button></div>
         <label>从示例开始<select id="newTripExample"><option value="">空白行程</option><option value="examples/kyoto-family.json">京都亲子慢游 · 5天</option><option value="examples/taipei-family.json">台北美食与城市漫步 · 4天</option><option value="examples/hokkaido-family.json">北海道自然体验 · 4天</option></select></label>
         <p class="dialog-help" id="newTripExampleHint">选择示例后，可以继续修改行程名称、目的地、日期和同行人数。</p>
+        <button class="button secondary" id="uploadNewTripFile" type="button">上传行程文件</button>
         <label>旅行名称（可选）<input id="newTripName" maxlength="50" placeholder="例如：古镇游"></label>
         <label>目的地<input id="newTripDestination" required maxlength="30" placeholder="例如：日本东京"></label>
         <div class="form-grid"><label>开始日期<input id="newTripStart" type="date" required></label><label>结束日期<input id="newTripEnd" type="date" required></label><label>同行人数<input id="newTripMembers" type="number" min="1" max="30" value="4" required></label></div>
         <input id="newTripExampleFile" type="file" accept=".json,application/json" hidden>
+        <input id="newTripUploadFile" type="file" accept=".json,application/json" hidden>
         <div class="dialog-actions"><button class="button secondary" type="button" id="cancelTripDialog">取消</button><button class="button primary" type="submit">创建行程</button></div>
       </form>
     </dialog>
