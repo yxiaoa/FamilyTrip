@@ -15,9 +15,9 @@ const seedDays = [
 const stateKey = 'familyTripPlanner';
 const CURRENT_SCHEMA_VERSION = 10;
 const builtInCategories = ['市内交通', '往返交通', '住宿费', '旅行物品', '购物', '餐饮费', '门票', '其他'];
-const supportedCurrencies = ['CNY', 'JPY', 'USD', 'HKD', 'MOP', 'EUR'];
-const defaultExchangeRates = { CNY: 1, JPY: 0.05, USD: 7.2, HKD: 0.92, MOP: 0.9, EUR: 7.8 };
-const builtInCurrencyNames = { CNY: '人民币', JPY: '日元', USD: '美元', HKD: '港币', MOP: '澳门币', EUR: '欧元' };
+const supportedCurrencies = ['CNY', 'JPY', 'KRW', 'USD', 'HKD', 'MOP', 'EUR'];
+const defaultExchangeRates = { CNY: 1, JPY: 0.05, KRW: 0.0052, USD: 7.2, HKD: 0.92, MOP: 0.9, EUR: 7.8 };
+const builtInCurrencyNames = { CNY: '人民币', JPY: '日元', KRW: '韩元', USD: '美元', HKD: '港币', MOP: '澳门币', EUR: '欧元' };
 const tripHandleDatabaseName = 'familyTripFileHandles';
 const tripHandleStoreName = 'handles';
 function parseStoredState() {
@@ -309,7 +309,7 @@ function activityTotalCny(activity, trip) {
   return activityTotalForTrip(activity, trip) * trip.exchangeRates[activity.currency];
 }
 function formatCurrency(amount, currency) {
-  const digits = currency === 'JPY' ? 0 : 2;
+  const digits = ['JPY', 'KRW'].includes(currency) ? 0 : 2;
   return new Intl.NumberFormat('zh-CN', { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount);
 }
 function currencyOptions(trip) {

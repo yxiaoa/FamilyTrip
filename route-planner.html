@@ -15,7 +15,13 @@
   .back { color:var(--coral-dark); text-decoration:none; font-size:12px; }
   .page-heading { display:flex; align-items:end; justify-content:space-between; gap:16px; padding:32px 0 24px; }
   h1 { margin:0; font-size:25px; } .page-heading p { color:var(--muted); font-size:12px; margin:9px 0 0; }
-  .heading-note { color:#a29fa6; font-size:11px; }
+  .file-info { display:flex; align-items:center; gap:7px; margin-top:9px; color:#aaa; font-size:10px; min-width:0; }
+  .file-info strong { color:#6f696c; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .file-info span { white-space:nowrap; }
+  .heading-actions { display:flex; flex-wrap:wrap; gap:10px; }
+  .heading-actions button { padding:10px 16px; }
+  .toast { position:fixed; z-index:3; bottom:25px; left:50%; transform:translate(-50%,20px); background:#28272d; color:#fff; padding:11px 18px; border-radius:7px; font-size:12px; opacity:0; pointer-events:none; transition:.25s; }
+  .toast.show { opacity:1; transform:translate(-50%,0); }
   #app { display:grid; grid-template-columns:350px minmax(0,1fr); gap:16px; align-items:start; }
   #panel, #canvas-wrap { background:#fff; border:1px solid #f0eef0; border-radius:10px; }
   #panel { padding:18px; }
@@ -61,14 +67,17 @@
   dialog::backdrop { background:#30251f55; } dialog h2 { margin:0 0 16px; font-size:18px; }
   dialog label { display:block; color:#777; font-size:11px; margin:12px 0; } dialog input, dialog select { display:block; width:100%; margin-top:6px; }
   .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
-  @media(max-width:900px) { .shell { padding:0 24px 30px; } #app { grid-template-columns:310px minmax(0,1fr); } }
-  @media(max-width:680px) { .shell { padding:0 16px 30px; } .page-heading { display:block; padding:24px 0 18px; } .heading-note { display:block; margin-top:8px; } #app { display:flex; flex-direction:column-reverse; } #panel, #canvas-wrap { width:100%; } #canvas-wrap { position:relative; top:auto; height:390px; min-height:0; } }
+  @media(max-width:900px) { .shell { padding:0 24px 30px; } .page-heading { align-items:flex-start; flex-direction:column; gap:18px; } #app { grid-template-columns:310px minmax(0,1fr); } }
+  @media(max-width:680px) { .shell { padding:0 16px 30px; } .page-heading { padding:24px 0 18px; } #app { display:flex; flex-direction:column-reverse; } #panel, #canvas-wrap { width:100%; } #canvas-wrap { position:relative; top:auto; height:390px; min-height:0; } }
 </style>
 </head>
 <body>
 <div class="shell">
 <header class="topbar"><div class="brand"><span class="brand-mark">✦</span><span>路迹</span></div><a class="back" href="index.html">← 返回行迹</a></header>
-<section class="page-heading"><div><h1>路线费用规划</h1><p>连接旅途中的地点，比较每一种出发方式</p></div><span class="heading-note">数据仅保存在当前页面，请导出 JSON 留存</span></section>
+<section class="page-heading">
+  <div><h1>路线费用规划</h1><p>连接旅途中的地点，比较每一种出发方式</p><div class="file-info"><span>当前路线文件</span><strong id="routeFileName">未保存的路线</strong><span id="routeFileStatus">数据仅保存在当前页面</span></div></div>
+  <div class="heading-actions"><button id="importBtn" class="secondary" type="button">↥ 打开路线</button><button id="exportBtn" class="secondary" type="button">↓ 保存路线</button><input type="file" id="fileInput" accept=".json,application/json" hidden></div>
+</section>
 <div id="app">
   <aside id="panel">
     <h2>节点</h2>
@@ -114,14 +123,9 @@
 
     <h2>数据</h2>
     <div class="row">
-      <button id="exportBtn" class="secondary" style="flex:1">导出 JSON</button>
-      <button id="importBtn" class="secondary" style="flex:1">导入 JSON</button>
-    </div>
-    <div class="row">
       <button id="demoBtn" class="secondary" style="flex:1">加载示例</button>
       <button id="clearBtn" class="secondary" style="flex:1">全部清空</button>
     </div>
-    <input type="file" id="fileInput" accept=".json" hidden>
   </aside>
 
   <main id="canvas-wrap">
@@ -150,6 +154,7 @@
     <div class="dialog-actions"><button type="button" class="secondary" id="cancelEditEdge">取消</button><button type="submit">保存路段</button></div>
   </form>
 </dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script>
 const NS = 'http://www.w3.org/2000/svg';
@@ -195,6 +200,28 @@ const state = {
   pathMessage: ''
 };
 let editingEdgeId = null;
+let routeFileHandle = null;
+let routeFileName = '';
+let routeRevision = 0;
+let savedRevision = 0;
+let routeGeneration = 0;
+let toastTimer;
+
+function updateFileInfo() {
+  document.getElementById('routeFileName').textContent = routeFileName || '未保存的路线';
+  document.getElementById('routeFileStatus').textContent = routeRevision !== savedRevision ? '有未保存的更改' : '数据仅保存在当前页面';
+}
+function markRouteDirty() {
+  routeRevision++;
+  updateFileInfo();
+}
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  toast.textContent = message;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 3500);
+}
 
 /* ---------- 工具函数 ---------- */
 function uid(prefix) {
@@ -240,6 +267,7 @@ function addNode(name) {
     x: 130 + col * 160,
     y: 110 + row * 130
   });
+  markRouteDirty();
   invalidatePaths();
   renderAll();
 }
@@ -259,6 +287,7 @@ function addEdge() {
     date: edgeDate.value,
     directed: edgeDir.value === 'one'
   });
+  markRouteDirty();
   edgeCost.value = '';
   edgeLabel.value = '';
   edgeDate.value = '';
@@ -288,6 +317,7 @@ editEdgeForm.addEventListener('submit', event => {
   edge.label = editEdgeLabel.value.trim();
   edge.date = editEdgeDate.value;
   edge.directed = editEdgeDir.value === 'one';
+  markRouteDirty();
   invalidatePaths();
   editEdgeDialog.close();
   renderAll();
@@ -304,6 +334,7 @@ function deleteSelected() {
     state.edges = state.edges.filter(e => e.id !== s.id);
   }
   state.selected = null;
+  markRouteDirty();
   nodeMenu.hidden = true;
   invalidatePaths();
   renderAll();
@@ -443,6 +474,7 @@ function renderGraph() {
   content.innerHTML = '';
   const hlEdges = getHighlightEdgeIds();
   const hlNodes = getHighlightNodeIds();
+  let selectedLabels = null;
 
   // 先画边（节点后画会盖住线的端点，视觉更自然）
   state.edges.forEach(edge => {
@@ -453,20 +485,23 @@ function renderGraph() {
     g.dataset.id = edge.id;
     if (hlEdges.has(edge.id)) g.classList.add('highlight');
     if (state.selected?.type === 'edge' && state.selected.id === edge.id) g.classList.add('selected');
+    const labels = g.classList.contains('selected') ? el('g', { class: g.getAttribute('class') }) : g;
+    if (labels !== g) selectedLabels = labels;
 
     g.appendChild(el('line', { x1: geo.x1, y1: geo.y1, x2: geo.x2, y2: geo.y2, 'marker-end': 'url(#arrow)', ...(!edge.directed ? { 'marker-start': 'url(#arrow)' } : {}) }));
     g.appendChild(el('line', { class: 'hit', x1: geo.x1, y1: geo.y1, x2: geo.x2, y2: geo.y2 }));
     const label = edge.label ? `${edge.label} ¥${formatCost(edge.cost)}` : `¥${formatCost(edge.cost)}`;
     const t = el('text', { x: geo.mx, y: edge.date ? geo.my - 5 : geo.my });
     t.textContent = label;
-    g.appendChild(t);
+    labels.appendChild(t);
     if (edge.date) {
       const dateText = el('text', { x: geo.mx, y: geo.my + 9 });
       dateText.textContent = edge.date;
-      g.appendChild(dateText);
+      labels.appendChild(dateText);
     }
     content.appendChild(g);
   });
+  if (selectedLabels) content.appendChild(selectedLabels);
 
   // 再画节点
   state.nodes.forEach(n => {
@@ -577,8 +612,11 @@ svg.addEventListener('pointermove', e => {
   const p = svgPoint(e);
   const node = nodeById(drag.id);
   if (!node) return;
-  node.x = Math.max(26, Math.min(svg.clientWidth - 26, p.x - drag.dx));
-  node.y = Math.max(26, Math.min(svg.clientHeight - 26, p.y - drag.dy));
+  const x = Math.max(26, Math.min(svg.clientWidth - 26, p.x - drag.dx));
+  const y = Math.max(26, Math.min(svg.clientHeight - 26, p.y - drag.dy));
+  if ((node.x !== x || node.y !== y) && !drag.dirty) { markRouteDirty(); drag.dirty = true; }
+  node.x = x;
+  node.y = y;
   renderGraph();
 });
 
@@ -631,64 +669,152 @@ document.addEventListener('keydown', e => {
   }
 });
 
-/* ---------- JSON 导入导出 ---------- */
-function exportJSON() {
-  const data = {
+/* ---------- 路线文件 ---------- */
+function routeFileData() {
+  return {
     version: 1,
     exportedAt: new Date().toISOString(),
     nodes: state.nodes,
     edges: state.edges
   };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+}
+function supportsFileHandles() {
+  return typeof window.showOpenFilePicker === 'function' && typeof window.showSaveFilePicker === 'function';
+}
+function downloadRouteFile(json) {
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'route-plan.json';
+  a.download = routeFileName || 'route-plan.json';
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
 }
 
-fileInput.addEventListener('change', e => {
+async function saveRouteFile() {
+  const revision = routeRevision;
+  const generation = routeGeneration;
+  const json = JSON.stringify(routeFileData(), null, 2);
+  exportBtn.disabled = true;
+  try {
+    if (supportsFileHandles()) {
+      let handle = routeFileHandle;
+      if (handle && await handle.queryPermission({ mode: 'readwrite' }) !== 'granted' && await handle.requestPermission({ mode: 'readwrite' }) !== 'granted') handle = null;
+      if (!handle) {
+        handle = await window.showSaveFilePicker({
+          suggestedName: routeFileName || 'route-plan.json',
+          types: [{ description: '路迹路线文件', accept: { 'application/json': ['.json'] } }]
+        });
+      }
+      const writable = await handle.createWritable();
+      await writable.write(json);
+      await writable.close();
+      if (generation !== routeGeneration) { showToast(`先前的路线已保存到 ${handle.name}`); return; }
+      routeFileHandle = handle;
+      routeFileName = handle.name;
+      savedRevision = revision;
+      updateFileInfo();
+      showToast(`路线已保存到 ${handle.name}`);
+      return;
+    }
+    downloadRouteFile(json);
+    routeFileHandle = null;
+    routeFileName = routeFileName || 'route-plan.json';
+    savedRevision = revision;
+    updateFileInfo();
+    showToast('当前浏览器不支持原文件保存，已下载路线文件');
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    console.error('保存路线文件失败', error);
+    if (error.name === 'SecurityError' || error.name === 'NotSupportedError') {
+      try {
+        downloadRouteFile(json);
+        if (generation !== routeGeneration) { showToast('先前的路线已下载'); return; }
+        routeFileHandle = null;
+        routeFileName = routeFileName || 'route-plan.json';
+        savedRevision = revision;
+        updateFileInfo();
+        showToast('当前环境不能写回原文件，已下载路线文件');
+      } catch (downloadError) {
+        console.error('下载路线文件失败', downloadError);
+        showToast(`无法保存路线文件：${downloadError.message}`);
+      }
+      return;
+    }
+    showToast(`无法保存路线文件：${error.message}`);
+  } finally {
+    exportBtn.disabled = false;
+  }
+}
+
+async function importRouteFile(file, handle) {
+  const data = JSON.parse(await file.text());
+  if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) throw new Error('缺少 nodes 或 edges 数组');
+  const nodeIds = new Set();
+  const nodes = data.nodes.map((n, i) => {
+    if (!n || typeof n.id !== 'string' || !n.id || nodeIds.has(n.id) || typeof n.name !== 'string' || !n.name.trim() || !Number.isFinite(n.x) || !Number.isFinite(n.y)) throw new Error(`第 ${i + 1} 个节点数据无效或 ID 重复`);
+    nodeIds.add(n.id);
+    return { id: n.id, name: n.name, x: n.x, y: n.y };
+  });
+  const edgeIds = new Set();
+  const edges = data.edges.map((edge, i) => {
+    if (!edge || typeof edge.id !== 'string' || !edge.id || edgeIds.has(edge.id) || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || edge.from === edge.to || !Number.isFinite(edge.cost) || edge.cost < 0 || typeof edge.label !== 'string' || typeof edge.directed !== 'boolean') throw new Error(`第 ${i + 1} 条路段数据无效、ID 重复或引用了不存在的节点`);
+    if (edge.date !== undefined && (typeof edge.date !== 'string' || !validDate(edge.date))) throw new Error(`第 ${i + 1} 条路段日期无效`);
+    edgeIds.add(edge.id);
+    return { id: edge.id, from: edge.from, to: edge.to, cost: edge.cost, label: edge.label, date: edge.date || '', directed: edge.directed };
+  });
+  if ((state.nodes.length || state.edges.length || routeRevision !== savedRevision) && !confirm('打开文件将替换当前路线，未保存的更改会丢失。确定继续？')) return false;
+  state.nodes = nodes;
+  state.edges = edges;
+  state.selected = null;
+  routeFileHandle = handle;
+  routeFileName = file.name;
+  routeGeneration++;
+  routeRevision++;
+  savedRevision = routeRevision;
+  updateFileInfo();
+  invalidatePaths();
+  renderAll();
+  return true;
+}
+
+async function openRouteFile() {
+  if (!supportsFileHandles()) { fileInput.click(); return; }
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      multiple: false,
+      types: [{ description: '路迹路线文件', accept: { 'application/json': ['.json'] } }]
+    });
+    if (await importRouteFile(await handle.getFile(), handle)) showToast(`路线文件已打开：${handle.name}`);
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    console.error('打开路线文件失败', error);
+    if (error.name === 'SecurityError' || error.name === 'NotSupportedError') {
+      fileInput.click();
+      return;
+    }
+    showToast(`无法打开路线文件：${error.message}`);
+  }
+}
+
+fileInput.addEventListener('change', async e => {
   const file = e.target.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = ev => {
-    try {
-      const data = JSON.parse(ev.target.result);
-      if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) throw new Error('缺少 nodes 或 edges 数组');
-      const nodeIds = new Set();
-      const nodes = data.nodes.map((n, i) => {
-        if (!n || typeof n.id !== 'string' || !n.id || nodeIds.has(n.id) || typeof n.name !== 'string' || !n.name.trim() || !Number.isFinite(n.x) || !Number.isFinite(n.y)) throw new Error(`第 ${i + 1} 个节点数据无效或 ID 重复`);
-        nodeIds.add(n.id);
-        return { id: n.id, name: n.name, x: n.x, y: n.y };
-      });
-      const edgeIds = new Set();
-      const edges = data.edges.map((edge, i) => {
-        if (!edge || typeof edge.id !== 'string' || !edge.id || edgeIds.has(edge.id) || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || edge.from === edge.to || !Number.isFinite(edge.cost) || edge.cost < 0 || typeof edge.label !== 'string' || typeof edge.directed !== 'boolean') throw new Error(`第 ${i + 1} 条路段数据无效、ID 重复或引用了不存在的节点`);
-        if (edge.date !== undefined && (typeof edge.date !== 'string' || !validDate(edge.date))) throw new Error(`第 ${i + 1} 条路段日期无效`);
-        edgeIds.add(edge.id);
-        return { id: edge.id, from: edge.from, to: edge.to, cost: edge.cost, label: edge.label, date: edge.date || '', directed: edge.directed };
-      });
-      if ((state.nodes.length || state.edges.length) && !confirm('导入将替换当前路线，未导出的更改会丢失。确定继续？')) return;
-      state.nodes = nodes;
-      state.edges = edges;
-      state.selected = null;
-      invalidatePaths();
-      renderAll();
-    } catch (err) {
-      alert('导入失败：' + err.message);
-    }
-  };
-  reader.onerror = () => alert('读取文件失败，请重试');
-  reader.readAsText(file);
-  fileInput.value = '';
+  try {
+    if (await importRouteFile(file, null)) showToast(`路线文件已打开：${file.name}`);
+  } catch (error) {
+    console.error('打开路线文件失败', error);
+    showToast(`无法打开路线文件：${error.message}`);
+  } finally {
+    fileInput.value = '';
+  }
 });
 
 /* ---------- 示例与清空 ---------- */
 function loadDemo() {
-  if ((state.nodes.length || state.edges.length) && !confirm('加载示例将替换当前路线，未导出的更改会丢失。确定继续？')) return;
+  if ((state.nodes.length || state.edges.length || routeRevision !== savedRevision) && !confirm('加载示例将替换当前路线，未保存的更改会丢失。确定继续？')) return;
   const sh = { id: uid('n'), name: '上海', x: 140, y: 120 };
   const gz = { id: uid('n'), name: '广州', x: 360, y: 360 };
   const sz = { id: uid('n'), name: '深圳', x: 560, y: 300 };
@@ -702,6 +828,10 @@ function loadDemo() {
     { id: uid('e'), from: sh.id, to: hk.id, cost: 1200, label: '直飞', directed: false }
   ];
   state.selected = null;
+  routeFileHandle = null;
+  routeFileName = '';
+  routeGeneration++;
+  markRouteDirty();
   invalidatePaths();
   renderAll();
 }
@@ -711,6 +841,7 @@ function clearAll() {
   state.nodes = [];
   state.edges = [];
   state.selected = null;
+  markRouteDirty();
   invalidatePaths();
   renderAll();
 }
@@ -734,8 +865,8 @@ document.getElementById('swapEdgeEndpoints').addEventListener('click', () => {
   edgeTo.value = from;
 });
 calcBtn.addEventListener('click', computePaths);
-exportBtn.addEventListener('click', exportJSON);
-importBtn.addEventListener('click', () => fileInput.click());
+exportBtn.addEventListener('click', saveRouteFile);
+importBtn.addEventListener('click', openRouteFile);
 demoBtn.addEventListener('click', loadDemo);
 clearBtn.addEventListener('click', clearAll);
 
@@ -756,6 +887,11 @@ edgeList.addEventListener('click', e => {
   renderPathList();
   renderGraph();
 }));
+window.addEventListener('beforeunload', event => {
+  if (routeRevision === savedRevision) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 
 /* 初始渲染 */
 renderAll();
