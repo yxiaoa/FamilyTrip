@@ -13,7 +13,7 @@ const seedDays = [
   ...['岚山竹林 · 渡月桥', '伏见稻荷 · 宇治抹茶', '奈良一日 · 与鹿相遇', '返程 · 带着春色回家'].map(title => ({ title, startTime: '09:00', activities: [] }))
 ];
 const stateKey = 'familyTripPlanner';
-const CURRENT_SCHEMA_VERSION = 10;
+const CURRENT_SCHEMA_VERSION = 11;
 const builtInCategories = ['市内交通', '往返交通', '住宿费', '旅行物品', '购物', '餐饮费', '门票', '其他'];
 const supportedCurrencies = ['CNY', 'JPY', 'KRW', 'USD', 'HKD', 'MOP', 'EUR'];
 const defaultExchangeRates = { CNY: 1, JPY: 0.05, KRW: 0.0052, USD: 7.2, HKD: 0.92, MOP: 0.9, EUR: 7.8 };
@@ -254,16 +254,29 @@ function normalizeActivity(activity, currencies = supportedCurrencies) {
     delete normalized.timeFixed;
   }
   if (hasCost) {
-    normalized.category = activity.category === '交通费'
-      ? '市内交通'
-      : activity.category === '机票'
-        ? '往返交通'
-        : activity.category || '其他';
-    normalized.costMode = activity.costMode === 'perPerson' ? 'perPerson' : 'total';
-    const cost = Number(activity.cost);
-    normalized.cost = Number.isFinite(cost) ? Math.max(0, cost) : 0;
-    normalized.currency = currencies.includes(activity.currency) ? activity.currency : 'CNY';
+    const expenses = Array.isArray(activity.expenses) ? activity.expenses : [{
+      category: activity.category,
+      cost: activity.cost,
+      currency: activity.currency,
+      costMode: activity.costMode
+    }].filter(Boolean);
+    normalized.expenses = expenses.map(expense => {
+      expense = expense && typeof expense === 'object' ? expense : {};
+      const sourceCategory = expense.category || '其他';
+      const cost = Number(expense.cost);
+      return {
+        category: sourceCategory === '交通费' ? '市内交通' : sourceCategory === '机票' ? '往返交通' : sourceCategory,
+        cost: Number.isFinite(cost) ? Math.max(0, cost) : 0,
+        currency: currencies.includes(expense.currency) ? expense.currency : 'CNY',
+        costMode: expense.costMode === 'perPerson' ? 'perPerson' : 'total'
+      };
+    });
+    delete normalized.category;
+    delete normalized.cost;
+    delete normalized.currency;
+    delete normalized.costMode;
   } else {
+    delete normalized.expenses;
     delete normalized.category;
     delete normalized.costMode;
     delete normalized.cost;
@@ -285,28 +298,24 @@ function keepAccommodationLast(activities) {
 function normalizeDayAlternative(alternative, currencies = supportedCurrencies) {
   return { id: alternative.id || `day-option-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: alternative.name || '备用方案', activities: keepAccommodationLast(Array.isArray(alternative.activities) ? alternative.activities.map(activity => normalizeActivity(activity, currencies)) : []) };
 }
-function activityTotal(activity, members) {
-  return Number(activity.cost || 0) * (activity.costMode === 'perPerson' ? members : 1);
-}
 function expenseCategory(category) {
   if (category === '市内交通' || category === '往返交通') return 'transport';
   if (category === '门票') return 'ticket';
   if (category === '餐饮费') return 'dining';
   return null;
 }
-function activityTotalForTrip(activity, trip) {
-  if (!activity.hasCost) return 0;
-  if (activity.costMode !== 'perPerson') return Number(activity.cost || 0);
-  const key = expenseCategory(activity.category);
+function expenseTotalForTrip(expense, trip) {
+  if (expense.costMode !== 'perPerson') return Number(expense.cost || 0);
+  const key = expenseCategory(expense.category);
   const units = key ? trip.familyMembers.reduce((sum, member) => sum + member.weights[key], 0) : trip.members;
-  return Number(activity.cost || 0) * units;
+  return Number(expense.cost || 0) * units;
 }
 function convertFromCny(amount, currency, trip) {
   return amount / trip.exchangeRates[currency];
 }
 function activityTotalCny(activity, trip) {
   if (!activity.hasCost) return 0;
-  return activityTotalForTrip(activity, trip) * trip.exchangeRates[activity.currency];
+  return activity.expenses.reduce((total, expense) => total + expenseTotalForTrip(expense, trip) * trip.exchangeRates[expense.currency], 0);
 }
 function formatCurrency(amount, currency) {
   const digits = ['JPY', 'KRW'].includes(currency) ? 0 : 2;
@@ -321,16 +330,40 @@ function currencyOptions(trip) {
 }
 function renderCurrencyOptions(trip = currentTrip()) {
   const options = currencyOptions(trip);
-  const activityCurrency = $('#activityCurrency').value;
   $('#displayCurrency').innerHTML = options;
-  $('#activityCurrency').innerHTML = options;
   $('#displayCurrency').value = trip.displayCurrency;
-  $('#activityCurrency').value = trip.exchangeRates[activityCurrency] ? activityCurrency : 'CNY';
 }
-function renderCategoryOptions(selectedCategory = '') {
-  const categories = [...builtInCategories, ...currentTrip().customCategories];
-  $('#activityCategory').innerHTML = categories.map(category => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('');
-  if (categories.includes(selectedCategory)) $('#activityCategory').value = selectedCategory;
+function renderExpenseEditors(expenses = [{ category: '其他', cost: 0, currency: 'CNY', costMode: 'total' }]) {
+  const categoryOptions = [...builtInCategories, ...currentTrip().customCategories]
+    .map(category => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join('');
+  const currencies = currencyOptions(currentTrip());
+  $('#activityExpenses').innerHTML = expenses.map((expense, index) => `
+    <div class="expense-editor-row" data-expense-row>
+      <div class="expense-editor-fields">
+        <select data-expense-category aria-label="第 ${index + 1} 项费用类别">${categoryOptions}</select>
+        <input data-expense-cost type="number" min="0" step="0.01" value="${Number(expense.cost) || 0}" aria-label="第 ${index + 1} 项费用金额" required>
+        <select data-expense-currency aria-label="第 ${index + 1} 项费用币种">${currencies}</select>
+      </div>
+      <div class="expense-row-actions">
+        <div class="cost-mode-switch" role="group" aria-label="第 ${index + 1} 项费用计费方式">
+          <button type="button" data-expense-mode="total" aria-pressed="${expense.costMode !== 'perPerson'}" class="${expense.costMode !== 'perPerson' ? 'active' : ''}">总费用</button>
+          <button type="button" data-expense-mode="perPerson" aria-pressed="${expense.costMode === 'perPerson'}" class="${expense.costMode === 'perPerson' ? 'active' : ''}">人均</button>
+        </div>
+        <button type="button" class="remove-expense-button" data-remove-expense aria-label="删除第 ${index + 1} 项费用">删除</button>
+      </div>
+    </div>`).join('');
+  $('#activityExpenses').querySelectorAll('[data-expense-row]').forEach((row, index) => {
+    row.querySelector('[data-expense-category]').value = expenses[index].category || '其他';
+    row.querySelector('[data-expense-currency]').value = expenses[index].currency || 'CNY';
+  });
+}
+function readExpenseEditors() {
+  return [...$('#activityExpenses').querySelectorAll('[data-expense-row]')].map(row => ({
+    category: row.querySelector('[data-expense-category]').value,
+    cost: Number(row.querySelector('[data-expense-cost]').value) || 0,
+    currency: row.querySelector('[data-expense-currency]').value,
+    costMode: row.querySelector('[data-expense-mode].active').dataset.expenseMode
+  }));
 }
 function renderCategoryList() {
   const trip = currentTrip();
@@ -340,7 +373,7 @@ function renderCategoryList() {
   $('#categoryList').querySelectorAll('[data-remove-category]').forEach(button => button.addEventListener('click', () => {
     const index = Number(button.dataset.removeCategory);
     const category = trip.customCategories[index];
-    const activityUsesCategory = activity => activity.category === category
+    const activityUsesCategory = activity => activity.expenses?.some(expense => expense.category === category)
       || activity.alternatives?.some(alternative => activityUsesCategory(alternative));
     const inUse = trip.days.some(day => day.activities.some(activityUsesCategory)
       || day.alternatives.some(option => option.activities.some(activityUsesCategory)));
@@ -348,7 +381,7 @@ function renderCategoryList() {
     trip.customCategories.splice(index, 1);
     persist();
     renderCategoryList();
-    renderCategoryOptions($('#activityCategory').value);
+    renderExpenseEditors(readExpenseEditors());
   }));
 }
 function openCategoryDialog() {
@@ -665,7 +698,7 @@ function renderTimeline() {
       }
       return `${gap}<div class="activity${!activity.hasTime ? ' activity-untimed' : ''}${isAccommodation ? ' activity-accommodation' : ''}${isTransport ? ' activity-transport' : ''}${isOvernightTransport ? ' activity-overnight-transport' : ''}${isPurchase ? ' activity-purchase' : ''}${conflicts.length ? ' has-time-overlap' : ''}"><div class="time">${timeHtml}</div><span class="activity-dot"></span>
         <div class="activity-card${activity.completed ? ' is-complete' : ''}${!activity.hasTime ? ' is-untimed' : ''}${!activity.hasCost ? ' is-no-cost' : ''}${activity.timeFixed ? ' is-time-fixed' : ''}${isAccommodation ? ' is-accommodation' : ''}${isTransport ? ' is-transport' : ''}${isOvernightTransport ? ' is-overnight-transport' : ''}${isPurchase ? ' is-purchase' : ''}${conflicts.length ? ' has-time-overlap' : ''}" draggable="true" data-day="${dayIndex}" data-index="${index}" aria-label="${isAccommodation ? '住宿安排，可拖动到其他天：' : '拖动安排：'}${escapeHtml(activity.title)}"><div class="activity-main"><div><h4>${escapeHtml(activity.title)}</h4>${routeHtml}${activity.detail ? `<p>${escapeHtml(activity.detail)}</p>` : ''}</div></div>
-          ${activity.hasCost ? `<div class="activity-meta"><strong>${escapeHtml(activity.category)} ${formatCurrency(activityTotalForTrip(activity, trip), activity.currency)}</strong></div>` : ''}
+          ${activity.hasCost ? `<div class="activity-meta expense-meta">${activity.expenses.map(expense => `<strong>${escapeHtml(expense.category)} ${formatCurrency(expenseTotalForTrip(expense, trip), expense.currency)}</strong>`).join('')}</div>` : ''}
         <details class="activity-menu"><summary aria-label="更多操作" title="更多操作">⋮</summary><div class="activity-menu-items"><button data-action="toggle-complete" aria-pressed="${activity.completed}">${activity.completed ? '取消完成' : '标记完成'}</button>${movementActions}<button data-action="edit">编辑</button><button data-action="add-alternative">添加备用安排</button><button data-action="delete">删除</button></div></details>
         ${conflictHtml}
         ${alternativeButtons ? `<div class="activity-alternatives"><span>备用方案：</span>${alternativeButtons}</div>` : ''}</div></div>`;
@@ -1039,8 +1072,10 @@ function renderCategorySummaries(trip, displayCurrency, totalCostCny) {
   };
   trip.days.forEach(day => day.activities.forEach(activity => {
     if (activity.hasCost) {
-      const category = activity.category || '其他';
-      expenses.set(category, (expenses.get(category) || 0) + activityTotalCny(activity, trip));
+      activity.expenses.forEach(expense => {
+        const category = expense.category || '其他';
+        expenses.set(category, (expenses.get(category) || 0) + expenseTotalForTrip(expense, trip) * trip.exchangeRates[expense.currency]);
+      });
     }
     if (activity.hasTime && Number(activity.duration) > 0) {
       const category = activityTypeNames[activity.type] || '普通活动';
@@ -1080,14 +1115,6 @@ function renderApp() {
   renderTripHeader(); renderTimeline(); renderTodos(); updateCost();
   updateDayZeroButton();
 }
-function setActivityCostMode(mode) {
-  $('#activityCostMode').value = mode;
-  $('#costModeSwitch').querySelectorAll('[data-cost-mode]').forEach(button => {
-    const selected = button.dataset.costMode === mode;
-    button.classList.toggle('active', selected);
-    button.setAttribute('aria-pressed', String(selected));
-  });
-}
 function setActivityTimeEnabled(enabled) {
   $('#toggleActivityTime').classList.toggle('is-active', enabled);
   $('#toggleActivityTime').setAttribute('aria-pressed', String(enabled));
@@ -1112,14 +1139,14 @@ function syncActivityTypeFields() {
 }
 function openEditor(index = -1) {
   editingIndex = index;
-  const activity = index >= 0 ? currentTrip().days[selectedDay].activities[index] : { type: 'activity', title: '', detail: '', category: '其他', cost: 0, costMode: 'total', duration: 60, hasTime: true, hasCost: true };
+  const activity = index >= 0 ? currentTrip().days[selectedDay].activities[index] : { type: 'activity', title: '', detail: '', expenses: [{ category: '其他', cost: 0, currency: 'CNY', costMode: 'total' }], duration: 60, hasTime: true, hasCost: true };
   $('#dialogMode').textContent = addingActivityAlternative ? '新增活动备用方案' : (insertingAroundActivity ? '插入行程' : (index >= 0 ? '编辑安排' : '新增安排'));
   $('#dialogTitle').textContent = index >= 0 ? activity.title : '添加行程';
   $('#activityName').value = activity.title; $('#activityDetail').value = activity.detail;
   $('#activityType').value = activity.type || 'activity';
   $('#transportFrom').value = activity.fromLocation || '';
   $('#transportTo').value = activity.toLocation || '';
-  renderCategoryOptions(activity.category || '其他'); renderCurrencyOptions(); $('#activityCost').value = activity.cost; $('#activityCurrency').value = activity.currency || 'CNY'; setActivityCostMode(activity.costMode || 'total'); $('#activityDuration').value = index < 0 && newActivityDuration >= 10 ? newActivityDuration : activity.duration;
+  renderCurrencyOptions(); renderExpenseEditors(activity.expenses?.length ? activity.expenses : [{ category: '其他', cost: 0, currency: 'CNY', costMode: 'total' }]); $('#activityDuration').value = index < 0 && newActivityDuration >= 10 ? newActivityDuration : activity.duration;
   const day = currentTrip().days[selectedDay];
   const suggestedIndex = insertingActivityIndex < 0 ? day.activities.length : insertingActivityIndex;
   $('#activityStartTime').value = index >= 0 && activity.timeLocked ? activity.time : newActivityTime || formatTime(activityStartTime(day, index >= 0 ? index : suggestedIndex));
@@ -1157,7 +1184,10 @@ document.addEventListener('wheel', event => {
 }, { passive: false });
 $('#activityType').addEventListener('change', event => {
   const defaultCategory = { accommodation: '住宿费', transport: '市内交通', overnightTransport: '往返交通', purchase: '旅行物品' }[event.target.value];
-  if (defaultCategory) renderCategoryOptions(defaultCategory);
+  if (defaultCategory) {
+    const firstExpenseCategory = $('#activityExpenses [data-expense-category]');
+    if (firstExpenseCategory) firstExpenseCategory.value = defaultCategory;
+  }
   if (event.target.value === 'waiting') {
     setActivityTimeEnabled(true);
     if (!$('#activityName').value.trim()) $('#activityName').value = '候车';
@@ -1169,9 +1199,29 @@ $('#toggleActivityTime').addEventListener('click', () => {
   setActivityTimeEnabled(!$('#toggleActivityTime').classList.contains('is-active'));
 });
 $('#toggleActivityCost').addEventListener('click', () => setActivityCostEnabled(!$('#toggleActivityCost').classList.contains('is-active')));
-$('#costModeSwitch').addEventListener('click', event => {
-  const button = event.target.closest('[data-cost-mode]');
-  if (button) setActivityCostMode(button.dataset.costMode);
+$('#addActivityExpense').addEventListener('click', () => {
+  const expenses = readExpenseEditors();
+  expenses.push({ category: '其他', cost: 0, currency: currentTrip().displayCurrency, costMode: 'total' });
+  renderExpenseEditors(expenses);
+});
+$('#activityExpenses').addEventListener('click', event => {
+  const modeButton = event.target.closest('[data-expense-mode]');
+  if (modeButton) {
+    const row = modeButton.closest('[data-expense-row]');
+    row.querySelectorAll('[data-expense-mode]').forEach(button => {
+      const selected = button === modeButton;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    return;
+  }
+  const removeButton = event.target.closest('[data-remove-expense]');
+  if (removeButton) {
+    const expenses = readExpenseEditors();
+    expenses.splice([...$('#activityExpenses').querySelectorAll('[data-expense-row]')].indexOf(removeButton.closest('[data-expense-row]')), 1);
+    if (!expenses.length) expenses.push({ category: '其他', cost: 0, currency: 'CNY', costMode: 'total' });
+    renderExpenseEditors(expenses);
+  }
 });
 form.addEventListener('submit', event => {
   event.preventDefault();
@@ -1191,7 +1241,7 @@ form.addEventListener('submit', event => {
   const activity = normalizeActivity({
     type, fromLocation, toLocation, title: $('#activityName').value.trim(), detail: $('#activityDetail').value.trim(), hasTime, hasCost,
     ...(hasTime ? { duration, time: startTime, timeLocked: Boolean(startTime), timeFixed: $('#activityTimeFixed').checked } : {}),
-    ...(hasCost ? { category: $('#activityCategory').value, cost: Number($('#activityCost').value) || 0, currency: $('#activityCurrency').value, costMode: $('#activityCostMode').value } : {})
+    ...(hasCost ? { expenses: readExpenseEditors() } : {})
   }, currencyCodes(currentTrip()));
   if (!activity.title) return showToast('请填写安排名称');
   const day = currentTrip().days[selectedDay];
@@ -1270,13 +1320,13 @@ function zipStore(files) {
   return new Blob(chunks, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 function createItineraryWorkbook(rows, dayRanges) {
-  const columns = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const columns = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
   const cellXml = (value, column, rowNumber) => {
     const reference = `${column}${rowNumber}`;
-    if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${reference}" s="${column === 'F' || column === 'G' || column === 'H' ? 3 : 2}"><v>${value}</v></c>`;
+    if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${reference}" s="${['G', 'H', 'I'].includes(column) ? 3 : 2}"><v>${value}</v></c>`;
     return `<c r="${reference}" s="${rowNumber === 1 ? 1 : 2}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
   };
-  const header = ['日期', '星期', '时间', '目的地/活动', '项目', '单价', '人数', '费用'];
+  const header = ['日期', '星期', '时间', '目的地/活动', '项目', '币种', '单价', '人数', '费用'];
   const sheetRows = [header, ...rows].map((values, index) => {
     const rowNumber = index + 1;
     return `<row r="${rowNumber}">${values.map((value, columnIndex) => cellXml(value, columns[columnIndex], rowNumber)).join('')}</row>`;
@@ -1289,7 +1339,7 @@ function createItineraryWorkbook(rows, dayRanges) {
     'xl/workbook.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="行程表" sheetId="1" r:id="rId1"/></sheets></workbook>',
     'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
     'xl/styles.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.##"/></numFmts><fonts count="2"><font><sz val="11"/><name val="等线"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="等线"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000000"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="dotted"><color rgb="FF777777"/></left><right style="dotted"><color rgb="FF777777"/></right><top style="dotted"><color rgb="FF777777"/></top><bottom style="dotted"><color rgb="FF777777"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="1" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
-    'xl/worksheets/sheet1.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="21"/><cols><col min="1" max="1" width="13" customWidth="1"/><col min="2" max="2" width="8" customWidth="1"/><col min="3" max="3" width="18" customWidth="1"/><col min="4" max="4" width="42" customWidth="1"/><col min="5" max="5" width="12" customWidth="1"/><col min="6" max="8" width="12" customWidth="1"/></cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:H${rows.length + 1}"/>${merges.length ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : ''}</worksheet>`
+    'xl/worksheets/sheet1.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="21"/><cols><col min="1" max="1" width="13" customWidth="1"/><col min="2" max="2" width="8" customWidth="1"/><col min="3" max="3" width="18" customWidth="1"/><col min="4" max="4" width="42" customWidth="1"/><col min="5" max="6" width="12" customWidth="1"/><col min="7" max="9" width="12" customWidth="1"/></cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:I${rows.length + 1}"/>${merges.length ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : ''}</worksheet>`
   };
   return zipStore(files);
 }
@@ -1313,16 +1363,21 @@ function exportExcel() {
       const end = activity.hasTime ? endTimeFor(start, activity.duration) : '';
       const isLastAccommodation = activity.type === 'accommodation' && index === day.activities.length - 1;
       const timeLabel = isLastAccommodation ? `入住 ${activity.timeFixed ? start : day.endTime || '21:00'}` : activity.type === 'overnightTransport' && startMinutes + Number(activity.duration) >= 1440 ? `${start}-次日${end}` : `${start}-${end}`;
-      const expenseType = expenseCategory(activity.category);
-      const people = activity.hasCost && activity.costMode === 'perPerson'
-        ? (expenseType ? trip.familyMembers.reduce((sum, member) => sum + member.weights[expenseType], 0) : trip.members)
-        : (activity.hasCost ? 1 : '');
-      rows.push([
-        dateLabel, weekday, activity.hasTime || isLastAccommodation ? timeLabel : '未记录时间',
-        [activity.title, ['transport', 'overnightTransport'].includes(activity.type) ? `${activity.fromLocation} → ${activity.toLocation}` : '', activity.detail].filter(Boolean).join(' · '),
-        activity.hasCost ? (projectNames[activity.category] || activity.category) : '',
-        activity.hasCost ? Number(activity.cost || 0) : '', people, activity.hasCost ? activityTotalForTrip(activity, trip) : ''
-      ]);
+      const description = [activity.title, ['transport', 'overnightTransport'].includes(activity.type) ? `${activity.fromLocation} → ${activity.toLocation}` : '', activity.detail].filter(Boolean).join(' · ');
+      const expenses = activity.hasCost ? activity.expenses : [];
+      (expenses.length ? expenses : [null]).forEach((expense, expenseIndex) => {
+        const expenseType = expense ? expenseCategory(expense.category) : null;
+        const people = expense?.costMode === 'perPerson'
+          ? (expenseType ? trip.familyMembers.reduce((sum, member) => sum + member.weights[expenseType], 0) : trip.members)
+          : (expense ? 1 : '');
+        rows.push([
+          dateLabel, weekday, activity.hasTime || isLastAccommodation ? timeLabel : '未记录时间',
+          expenseIndex === 0 ? description : '',
+          expense ? (projectNames[expense.category] || expense.category) : '',
+          expense ? expense.currency : '',
+          expense ? Number(expense.cost || 0) : '', people, expense ? expenseTotalForTrip(expense, trip) : ''
+        ]);
+      });
     });
     dayRanges.push({ start: firstRow, end: rows.length + 1 });
   });
@@ -1647,7 +1702,7 @@ $('#addCategory').addEventListener('click', () => {
   persist();
   $('#newCategoryName').value = '';
   renderCategoryList();
-  renderCategoryOptions(name);
+  renderExpenseEditors(readExpenseEditors());
   showToast(`已添加费用类别“${name}”`);
 });
 $('#doneCategory').addEventListener('click', () => categoryDialog.close());
